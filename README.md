@@ -1,0 +1,60 @@
+# Wispcord
+
+A lightweight native Discord client written in Rust, for Windows and Linux.
+No Electron, no web view.
+
+> **Heads up:** Discord's terms of service don't allow third-party clients.
+> Accounts using them can be banned. 
+
+## Status
+
+Working towards 0.1.0 (see [PLAN.md](PLAN.md)): a terminal client that can log in, list
+your servers and DMs, show messages live and send messages. There is no GUI
+yet.
+
+## Building
+
+You need a stable Rust toolchain ([rustup](https://rustup.rs)). No system
+libraries are required on either platform.
+
+```sh
+cargo build --release
+```
+
+## Running the terminal client
+
+```sh
+cargo run -p wispcord-cli
+```
+
+By default it shows a QR code. Scan it with the Discord mobile app
+(Settings > Scan QR Code) and confirm on your phone. If the code doesn't scan,
+your terminal probably has a light background: run with `--light-terminal`.
+
+To paste a token instead, run with `--token`. The input is hidden. Pasting a
+token has been seen to log the account out of other sessions, so QR login is
+recommended.
+
+Commands once connected:
+
+| Command | What it does |
+|---|---|
+| `/servers` | List servers |
+| `/channels <n>` | List text channels in server `n` |
+| `/dms` | List direct messages |
+| `/open <n>` | Open channel `n` from the last list and show recent messages |
+| `/help` | Show commands |
+| `/quit` | Exit |
+
+Anything else is sent to the open channel.
+
+Set `WISPCORD_LOG=debug` (or `trace`) to see protocol logs on stderr. Logs
+never contain your token.
+
+## Docs
+
+- [PLAN.md](PLAN.md): roadmap and design decisions
+- [docs/architecture.md](docs/architecture.md): how the code is laid out
+- [docs/protocol-notes.md](docs/protocol-notes.md): Discord behaviour that isn't officially documented
+- [docs/platforms.md](docs/platforms.md): Windows/Linux notes
+- [CHANGELOG.md](CHANGELOG.md)
