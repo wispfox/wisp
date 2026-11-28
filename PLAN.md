@@ -206,13 +206,13 @@ return to the login screen.
 **Done when:** you can chat in a channel from the terminal.
 
 ### 0.2.0: Solid core
-- [ ] Reconnect + resume (sessions, sequence numbers, backoff)
-- [ ] REST rate-limit handling (buckets, 429 retry-after)
-- [ ] State store: guilds, channels, roles, members, DMs
-- [ ] Permission calculation (which channels can I see or send in?)
-- [ ] Fetch message history (pagination)
-- [ ] Edits, deletes, reactions events
-- [ ] Voice states in store (who's in which voice channel), shown read-only
+- [x] Reconnect + resume (sessions, sequence numbers, backoff)
+- [x] REST rate-limit handling (buckets, 429 retry-after)
+- [x] State store: guilds, channels, roles, members, DMs
+- [x] Permission calculation (which channels can I see or send in?)
+- [x] Fetch message history (pagination)
+- [x] Edits, deletes, reactions events
+- [x] Voice states in store (who's in which voice channel), shown read-only
 
 ### 0.3.0: Basic GUI
 - [ ] Discord-like layout: server rail | channel sidebar + user panel | messages | (member list later)

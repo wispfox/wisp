@@ -49,6 +49,8 @@ Commands once connected:
 | `/channels <n>` | List text channels in server `n` |
 | `/dms` | List direct messages |
 | `/open <n>` | Open channel `n` from the last list and show recent messages |
+| `/more` | Load older messages in the open channel |
+| `/reconnect` | Drop the connection and resume it (for testing) |
 | `/help` | Show commands |
 | `/quit` | Exit |
 

@@ -6,6 +6,22 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `wispcord-core`: the gateway reconnects by itself with backoff and resumes the session, so missed events are replayed
+- `wispcord-core`: `GatewayHandle` for sending commands (voice state updates, forced reconnect)
+- `wispcord-core`: per-route REST rate limits from Discord's headers, plus the global limit
+- `wispcord-core`: message history paging (`before`, `after`, `around`)
+- `wispcord-core`: `Store` with guilds, channels, roles, DMs, users, messages (edits, deletes, reactions) and voice states
+- `wispcord-core`: permission calculation for channels, including overwrites and threads
+- `wispcord-cli`: `/more` to load older messages, `/reconnect` to test resuming, voice channels with who's in them, hidden channels left out and read-only ones marked
+
+### Changed
+
+- `wispcord-core`: `gateway::spawn` now returns a handle and the event receiver
+- `wispcord-core`: `Http::messages` takes a `MessagesAnchor`
+- Minimum Rust version is now 1.82
+
 ## [0.1.0] - 2026-11-28
 
 ### Added

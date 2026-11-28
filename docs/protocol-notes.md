@@ -31,7 +31,22 @@ Mark anything not yet confirmed against the real service as **unverified**.
   or just `recipient_ids` depending on capabilities. With `capabilities: 0`
   they carry full `recipients`, since DM names show correctly (verified
   2026-11-28).
-- Close code 4004 means the token was rejected.
+- Close codes we act on: 4004 (token rejected) and 4010 to 4014 (sharding,
+  API version, intents) are fatal. 4007 (invalid sequence) and 4009 (session
+  timed out) need a fresh identify. Everything else is resumed.
+- Resuming: connect to READY's `resume_gateway_url` (plus `?v=9&encoding=json`)
+  and send op 6 `{ token, session_id, seq }` instead of identify. Discord replays
+  missed events and then sends `RESUMED`. Op 9 (invalid session) carries a
+  boolean saying whether resuming is still possible.
+- Closing with 1000 or 1001 ends the session; we close with 4000 when we want
+  to resume.
+- With `capabilities: 0`, READY guilds include `roles`, `members` (at least
+  the current user, so our own roles are known) and `voice_states`: role-only
+  channels and voice members show correctly (verified 2026-11-28). The store
+  also reads `merged_members` in case a payload uses it.
+- **Verified 2026-11-28:** a forced reconnect resumes the session, and
+  MESSAGE_UPDATE, MESSAGE_DELETE, reaction and VOICE_STATE_UPDATE events arrive
+  for a user account with `capabilities: 0`.
 - The first heartbeat is sent after `heartbeat_interval * random(0..1)`.
 
 ## QR login (remote auth)
@@ -77,3 +92,14 @@ doesn't log in on every run.
   sessions stayed logged in after a QR login (verified 2026-11-28).
 - The token from QR login keeps working across runs when saved and reused
   (verified 2026-11-28).
+
+## REST rate limits
+
+- Responses carry `X-RateLimit-Bucket` (a hash shared by routes with the same
+  limit), `X-RateLimit-Remaining` and `X-RateLimit-Reset-After` (seconds).
+- Limits are per bucket and per "major parameter": the channel, guild or
+  webhook id in the path. Two channels with the same bucket hash don't share
+  a limit.
+- A 429 body has `retry_after` (seconds) and `global`. The
+  `X-RateLimit-Global` header also marks global limits, which apply to every
+  route.
