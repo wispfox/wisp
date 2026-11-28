@@ -3,8 +3,10 @@
 A lightweight native Discord client written in Rust, for Windows and Linux.
 No Electron, no web view.
 
-> **Heads up:** Discord's terms of service don't allow third-party clients.
-> Accounts using them can be banned. 
+> **Important:** Third-party clients, including Wispcord, are against Discord's
+> Terms of Service. Even though discord rarely bans anyone for using one, the accounts that
+> get banned are almost always running stuff like automation or spamming. Wispcord however
+> only does what the first-party discord client does, which means you *should* be safe.
 
 ## Status
 
@@ -30,6 +32,10 @@ cargo run -p wispcord-cli
 By default it shows a QR code. Scan it with the Discord mobile app
 (Settings > Scan QR Code) and confirm on your phone. If the code doesn't scan,
 your terminal probably has a light background: run with `--light-terminal`.
+
+The login is saved in the OS credential store (Windows Credential Manager, or
+the Secret Service on Linux) and reused next time. Run with `--logout` to
+remove it.
 
 To paste a token instead, run with `--token`. The input is hidden. Pasting a
 token has been seen to log the account out of other sessions, so QR login is

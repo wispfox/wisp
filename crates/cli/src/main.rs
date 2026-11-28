@@ -3,10 +3,11 @@ use qrcode::render::unicode::Dense1x2;
 use qrcode::QrCode;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use wispcord_core::auth::remote::{self, RemoteAuthEvent};
+use wispcord_core::auth::storage;
 use wispcord_core::gateway::{self, Event};
 use wispcord_core::http::Http;
-use wispcord_core::model::{Channel, Guild, Message, Ready};
-use wispcord_core::Token;
+use wispcord_core::model::{Channel, Guild, Message, Ready, User};
+use wispcord_core::{Error, Token};
 
 const HELP: &str = "\
 commands:
@@ -21,6 +22,7 @@ anything else is sent as a message to the open channel";
 struct Options {
     use_token: bool,
     light_terminal: bool,
+    logout: bool,
 }
 
 impl Options {
@@ -28,16 +30,20 @@ impl Options {
         let mut options = Self {
             use_token: false,
             light_terminal: false,
+            logout: false,
         };
         for arg in std::env::args().skip(1) {
             match arg.as_str() {
                 "--token" => options.use_token = true,
                 "--light-terminal" => options.light_terminal = true,
+                "--logout" => options.logout = true,
                 "-h" | "--help" => {
                     println!(
-                        "usage: wispcord-cli [--token] [--light-terminal]\n\n  \
+                        "usage: wispcord-cli [--token] [--light-terminal] [--logout]\n\n\
+                         The login is saved in the OS credential store and reused.\n\n  \
                          --token           paste a token instead of scanning a QR code\n  \
-                         --light-terminal  draw the QR code for a light background"
+                         --light-terminal  draw the QR code for a light background\n  \
+                         --logout          forget the saved login and exit"
                     );
                     std::process::exit(0);
                 }
@@ -80,23 +86,13 @@ async fn main() -> Result<()> {
         .init();
 
     let options = Options::parse()?;
-    let token = if options.use_token {
-        let token = Token::new(rpassword::prompt_password(
-            "Paste token (input is hidden): ",
-        )?);
-        if token.is_empty() {
-            bail!("no token given");
-        }
-        token
-    } else {
-        qr_login(options.light_terminal).await?
-    };
+    if options.logout {
+        storage::clear().context("removing the saved login failed")?;
+        println!("Saved login removed.");
+        return Ok(());
+    }
 
-    let http = Http::new(&token)?;
-    let me = http
-        .current_user()
-        .await
-        .context("checking the token failed")?;
+    let (token, http, me) = login(&options).await?;
     println!("Logged in as {} ({})", me.display_name(), me.username);
     println!("Connecting to the gateway...");
 
@@ -121,6 +117,50 @@ async fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Reuses the saved token when it still works, otherwise logs in and saves
+/// the new one.
+async fn login(options: &Options) -> Result<(Token, Http, User)> {
+    if !options.use_token {
+        match storage::load() {
+            Ok(Some(token)) => {
+                let http = Http::new(&token)?;
+                match http.current_user().await {
+                    Ok(me) => return Ok((token, http, me)),
+                    Err(Error::InvalidToken) => {
+                        println!("The saved login has expired, logging in again.");
+                        let _ = storage::clear();
+                    }
+                    Err(err) => return Err(err).context("checking the saved login failed"),
+                }
+            }
+            Ok(None) => {}
+            Err(err) => eprintln!("warning: couldn't read the saved login: {err}"),
+        }
+    }
+
+    let token = if options.use_token {
+        let token = Token::new(rpassword::prompt_password(
+            "Paste token (input is hidden): ",
+        )?);
+        if token.is_empty() {
+            bail!("no token given");
+        }
+        token
+    } else {
+        qr_login(options.light_terminal).await?
+    };
+
+    let http = Http::new(&token)?;
+    let me = http
+        .current_user()
+        .await
+        .context("checking the token failed")?;
+    if let Err(err) = storage::save(&token) {
+        eprintln!("warning: couldn't save the login, you'll have to log in again next time: {err}");
+    }
+    Ok((token, http, me))
 }
 
 async fn qr_login(light_terminal: bool) -> Result<Token> {

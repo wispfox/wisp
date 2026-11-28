@@ -218,7 +218,8 @@ return to the login screen.
 - [ ] Discord-like layout: server rail | channel sidebar + user panel | messages | (member list later)
 - [ ] All styling from theme tokens (default "Discord Dark" theme)
 - [ ] Login screen: QR code (with phone-confirm preview) + "use token instead" option
-- [ ] Keyring storage, auto-login, log out, handling for expired/revoked tokens
+- [ ] Keyring storage, auto-login, log out, handling for expired/revoked tokens (the CLI already does this)
+- [ ] Show Discord's captcha in a web view when login asks for one, for the user to solve
 - [ ] Message list with scroll-back (virtualized)
 - [ ] Message input, send, typing indicator
 - [ ] DMs view

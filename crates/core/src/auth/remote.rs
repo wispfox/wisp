@@ -212,7 +212,7 @@ async fn exchange_ticket(ticket: &str) -> Result<String> {
     if !status.is_success() {
         let body = response.text().await.unwrap_or_default();
         let message = if body.contains("captcha") {
-            "discord wants a captcha for this login, which isn't supported yet".to_owned()
+            "discord wants a captcha for this login, which isn't supported yet. This tends to happen after several logins in a row; wait a while and try again".to_owned()
         } else {
             body
         };

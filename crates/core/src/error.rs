@@ -22,6 +22,9 @@ pub enum Error {
 
     #[error("gateway: {0}")]
     Gateway(String),
+
+    #[error("credential store: {0}")]
+    Storage(String),
 }
 
 impl From<tungstenite::Error> for Error {

@@ -1,6 +1,7 @@
 //! Logging in: QR code ([`remote`]) or a pasted token ([`Token::new`]).
 
 pub mod remote;
+pub mod storage;
 
 use std::fmt;
 
