@@ -2496,7 +2496,7 @@ dependencies = [
 
 [[package]]
 name = "wispcord-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "qrcode",
@@ -2509,7 +2509,7 @@ dependencies = [
 
 [[package]]
 name = "wispcord-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",

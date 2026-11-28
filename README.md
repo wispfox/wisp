@@ -10,9 +10,10 @@ No Electron, no web view.
 
 ## Status
 
-Version 0.1.0: a terminal client that can log in, list your servers and DMs,
-show messages live and send messages. There is no GUI yet. Next up is 0.2.0, a
-more solid core (see [PLAN.md](PLAN.md)).
+Version 0.2.0: a terminal client that logs in, lists your servers, channels
+and DMs (respecting permissions), shows messages live with edits, deletions
+and reactions, loads older history, and reconnects by itself. There is no GUI
+yet. Next up is 0.3.0, the first GUI (see [PLAN.md](PLAN.md)).
 
 ## Building
 

@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-28
+
 ### Added
 
 - `wispcord-core`: the gateway reconnects by itself with backoff and resumes the session, so missed events are replayed
@@ -35,5 +37,6 @@ All notable changes are listed here. The format follows
 - `wispcord-core`: send the full set of client properties on identify
 - CI on Windows and Linux
 
-[Unreleased]: https://github.com/arctos-afk/wispcord/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/arctos-afk/wispcord/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/arctos-afk/wispcord/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/arctos-afk/wispcord/releases/tag/v0.1.0
