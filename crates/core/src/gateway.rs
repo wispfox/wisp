@@ -359,10 +359,7 @@ async fn connect(
                     Event::Ready(ready) => {
                         *session = Some(Session {
                             id: ready.session_id.clone(),
-                            resume_url: ready
-                                .resume_gateway_url
-                                .clone()
-                                .unwrap_or_else(|| GATEWAY_URL.to_owned()),
+                            resume_url: resume_url(ready.resume_gateway_url.as_deref()),
                             sequence,
                         });
                         *healthy = true;
@@ -416,6 +413,19 @@ async fn read_hello(stream: &mut Stream) -> Result<std::result::Result<u64, Outc
             .as_u64()
             .map(Ok)
             .ok_or_else(|| Error::Gateway("hello without heartbeat_interval".into()));
+    }
+}
+
+/// The token is sent right after connecting, so only follow resume URLs that
+/// use TLS. Anything else falls back to the main gateway.
+fn resume_url(url: Option<&str>) -> String {
+    match url {
+        Some(url) if url.starts_with("wss://") => url.to_owned(),
+        Some(url) => {
+            tracing::warn!(url, "ignoring insecure resume_gateway_url");
+            GATEWAY_URL.to_owned()
+        }
+        None => GATEWAY_URL.to_owned(),
     }
 }
 
@@ -635,6 +645,17 @@ mod tests {
             let late = backoff(30);
             assert!(late >= Duration::from_secs(30) && late <= MAX_BACKOFF);
         }
+    }
+
+    #[test]
+    fn resume_url_must_use_tls() {
+        assert_eq!(
+            resume_url(Some("wss://gateway-us-east1-b.discord.gg")),
+            "wss://gateway-us-east1-b.discord.gg"
+        );
+        assert_eq!(resume_url(Some("ws://evil.example")), GATEWAY_URL);
+        assert_eq!(resume_url(Some("https://discord.com")), GATEWAY_URL);
+        assert_eq!(resume_url(None), GATEWAY_URL);
     }
 
     #[test]
