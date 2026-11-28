@@ -18,6 +18,18 @@ pub const API_BASE: &str = "https://discord.com/api/v9";
 pub const USER_AGENT: &str = concat!("Wispcord/", env!("CARGO_PKG_VERSION"));
 
 const MAX_RATE_LIMIT_RETRIES: u32 = 3;
+/// Longer waits than this are returned as errors instead of silently blocking.
+const MAX_RETRY_WAIT_SECS: f64 = 60.0;
+/// Error bodies can be whole HTML pages (e.g. from Cloudflare).
+const MAX_ERROR_BODY: usize = 300;
+
+/// Cuts `text` to at most `max` characters, marking the cut.
+fn truncate(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((cut, _)) => format!("{}...", &text[..cut]),
+        None => text.to_owned(),
+    }
+}
 
 /// Which messages to fetch, relative to a message id.
 #[derive(Debug, Clone, Copy)]
@@ -123,18 +135,38 @@ impl Http {
                 let global = global_header || global_body;
                 tracing::warn!(path, wait, global, "rate limited");
                 self.limiter.limited(&route, seconds(wait), global);
+                if wait > MAX_RETRY_WAIT_SECS {
+                    return Err(Error::Api {
+                        status: status.as_u16(),
+                        message: format!("rate limited for {wait:.0} seconds"),
+                    });
+                }
                 continue;
             }
             if status == StatusCode::UNAUTHORIZED {
                 return Err(Error::InvalidToken);
             }
             if !status.is_success() {
+                let body = response.text().await.unwrap_or_default();
                 return Err(Error::Api {
                     status: status.as_u16(),
-                    message: response.text().await.unwrap_or_default(),
+                    message: truncate(&body, MAX_ERROR_BODY),
                 });
             }
             return Ok(response.json().await?);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncates_on_char_boundaries() {
+        assert_eq!(truncate("short", 10), "short");
+        assert_eq!(truncate("abcdef", 3), "abc...");
+        // Multi-byte characters must not be split.
+        assert_eq!(truncate("ééééé", 2), "éé...");
     }
 }
