@@ -6,6 +6,20 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- `wispcord-cli`: strip control characters and bidi overrides from everything it prints, so messages and names can't inject terminal escape sequences
+- `wispcord-core`: only resume the gateway over `wss://` URLs, since the token is sent right after connecting
+
+### Fixed
+
+- `wispcord-core`: rate limits longer than 60 seconds return an error instead of silently blocking
+- `wispcord-core`: API error messages are capped at 300 characters
+
+### Added
+
+- `cargo audit` in CI
+
 ## [0.2.0] - 2026-11-28
 
 ### Added

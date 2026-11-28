@@ -1,0 +1,8 @@
+[advisories]
+ignore = [
+    # rsa: Marvin attack, a timing side channel in RSA decryption. No fixed
+    # version exists. We only decrypt a handful of QR login payloads with a
+    # fresh key that's thrown away after each login, and an attacker would
+    # need precise timing of many decryptions on the user's machine.
+    "RUSTSEC-2023-0071",
+]
