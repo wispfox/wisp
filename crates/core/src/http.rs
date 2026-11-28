@@ -95,12 +95,30 @@ impl Http {
         self.request(Method::POST, &path, Some(&body)).await
     }
 
+    /// Shows "typing..." to others for about 10 seconds. Discord's own client
+    /// sends this at most every 8 seconds while the user types.
+    pub async fn trigger_typing(&self, channel_id: &str) -> Result<()> {
+        let path = format!("/channels/{channel_id}/typing");
+        self.send(Method::POST, &path, None).await?;
+        Ok(())
+    }
+
     async fn request<T: DeserializeOwned>(
         &self,
         method: Method,
         path: &str,
         body: Option<&Value>,
     ) -> Result<T> {
+        Ok(self.send(method, path, body).await?.json().await?)
+    }
+
+    /// Sends a request with rate limiting and returns the successful response.
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<reqwest::Response> {
         #[derive(Deserialize)]
         struct RateLimited {
             retry_after: f64,
@@ -153,7 +171,7 @@ impl Http {
                     message: truncate(&body, MAX_ERROR_BODY),
                 });
             }
-            return Ok(response.json().await?);
+            return Ok(response);
         }
     }
 }

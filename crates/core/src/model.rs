@@ -351,6 +351,17 @@ pub struct ReactionChange {
     pub emoji: Emoji,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct TypingStart {
+    pub channel_id: Id,
+    pub user_id: Id,
+    #[serde(default)]
+    pub guild_id: Option<Id>,
+    /// Set in guilds, so the name can be shown without a lookup.
+    #[serde(default)]
+    pub member: Option<Member>,
+}
+
 /// `GUILD_ROLE_CREATE` and `GUILD_ROLE_UPDATE`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct RoleChange {

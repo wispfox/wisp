@@ -130,7 +130,10 @@ impl Store {
                 }
             }
             Event::VoiceStateUpdate(state) => self.insert_voice_state(state.as_ref().clone()),
-            Event::Resumed | Event::Reconnecting { .. } | Event::Closed(_) => {}
+            Event::TypingStart(_)
+            | Event::Resumed
+            | Event::Reconnecting { .. }
+            | Event::Closed(_) => {}
         }
     }
 

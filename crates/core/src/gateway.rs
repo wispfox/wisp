@@ -27,7 +27,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use crate::http::USER_AGENT;
 use crate::model::{
     Channel, Guild, GuildDelete, Id, MemberUpdate, Message, MessageDelete, MessageUpdate,
-    ReactionChange, Ready, RoleChange, RoleDelete, VoiceState,
+    ReactionChange, Ready, RoleChange, RoleDelete, TypingStart, VoiceState,
 };
 use crate::{Error, Result, Token};
 
@@ -83,6 +83,9 @@ pub enum Event {
     RoleDelete(RoleDelete),
     MemberUpdate(Box<MemberUpdate>),
     VoiceStateUpdate(Box<VoiceState>),
+    /// Someone started typing. Discord sends this about every 10 seconds
+    /// while they keep typing.
+    TypingStart(Box<TypingStart>),
     /// The connection is gone for good. No more events will follow.
     Closed(Error),
 }
@@ -99,7 +102,7 @@ enum Command {
 }
 
 /// Sends commands to a running gateway connection. Cheap to clone.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct GatewayHandle {
     commands: mpsc::UnboundedSender<Command>,
 }
@@ -572,6 +575,7 @@ fn parse_dispatch(name: Option<&str>, data: Value) -> Result<Option<Event>> {
         "GUILD_ROLE_DELETE" => Event::RoleDelete(parse(data)?),
         "GUILD_MEMBER_UPDATE" => Event::MemberUpdate(parse(data)?),
         "VOICE_STATE_UPDATE" => Event::VoiceStateUpdate(parse(data)?),
+        "TYPING_START" => Event::TypingStart(parse(data)?),
         other => {
             tracing::trace!(event = other, "ignored dispatch");
             return Ok(None);
@@ -682,7 +686,7 @@ mod tests {
 
     #[test]
     fn ignores_unknown_dispatch() {
-        assert!(parse_dispatch(Some("TYPING_START"), json!({}))
+        assert!(parse_dispatch(Some("PRESENCE_UPDATE"), json!({}))
             .unwrap()
             .is_none());
     }

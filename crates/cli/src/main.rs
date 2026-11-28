@@ -27,16 +27,8 @@ macro_rules! say_err {
     };
 }
 
-/// Removes control characters (keeping newlines and tabs) and bidirectional
-/// overrides, which can make text display in a misleading order.
 fn terminal_safe(text: &str) -> String {
-    text.chars()
-        .filter(|&c| {
-            let control = c.is_control() && c != '\n' && c != '\t';
-            let bidi = matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
-            !control && !bidi
-        })
-        .collect()
+    wispcord_core::text::clean(text).into_owned()
 }
 
 const HELP: &str = "\
@@ -570,30 +562,5 @@ fn print_message(message: &Message) {
             })
             .collect();
         say!("        reactions: {}", reactions.join(", "));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn strips_terminal_escapes() {
-        // Sets the terminal title, then writes to the clipboard (OSC 52).
-        let evil = "hi\u{1b}]0;pwned\u{7}\u{1b}]52;c;ZXZpbA==\u{7} there";
-        let safe = terminal_safe(evil);
-        assert!(!safe.contains('\u{1b}') && !safe.contains('\u{7}'));
-        assert!(safe.starts_with("hi") && safe.ends_with(" there"));
-    }
-
-    #[test]
-    fn keeps_newlines_tabs_and_unicode() {
-        assert_eq!(terminal_safe("a\nb\tc é 日本"), "a\nb\tc é 日本");
-    }
-
-    #[test]
-    fn strips_c1_controls_and_bidi_overrides() {
-        assert_eq!(terminal_safe("a\u{9b}31mb"), "a31mb");
-        assert_eq!(terminal_safe("file\u{202E}gnp.exe"), "filegnp.exe");
     }
 }

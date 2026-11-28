@@ -12,6 +12,7 @@ pub mod model;
 pub mod permissions;
 mod ratelimit;
 pub mod store;
+pub mod text;
 
 pub use auth::Token;
 pub use error::{Error, Result};
