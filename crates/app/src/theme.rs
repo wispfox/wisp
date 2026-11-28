@@ -131,7 +131,32 @@ impl Tokens {
                 tokens.format
             ));
         }
+        tokens.check_sizes()?;
         Ok(tokens)
+    }
+
+    /// TOML allows `nan` and `inf`, and nothing stops a size of 0 or 100000,
+    /// any of which can break iced's layout. Reject them up front.
+    fn check_sizes(&self) -> Result<(), String> {
+        let s = &self.shape;
+        let t = &self.text;
+        let checks = [
+            ("shape.radius", s.radius, 0.0, 64.0),
+            ("shape.server_icon", s.server_icon, 16.0, 128.0),
+            ("shape.rail_width", s.rail_width, 32.0, 200.0),
+            ("shape.sidebar_width", s.sidebar_width, 120.0, 600.0),
+            ("text.size", t.size, 8.0, 48.0),
+            ("text.small", t.small, 8.0, 48.0),
+            ("text.header", t.header, 8.0, 64.0),
+        ];
+        for (name, value, min, max) in checks {
+            if !(min..=max).contains(&value) {
+                return Err(format!(
+                    "{name} is {value}, it has to be between {min} and {max}"
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// The iced theme, so widgets we don't style ourselves still match.
@@ -307,6 +332,19 @@ mod tests {
         assert_eq!(parse_hex("#gg0000"), None);
         // Multi-byte input must not panic on slicing.
         assert_eq!(parse_hex("#ééé"), None);
+    }
+
+    #[test]
+    fn rejects_unusable_sizes() {
+        for bad in ["nan", "inf", "-1.0", "0.0", "100000.0"] {
+            let theme = DEFAULT_THEME.replace("size = 15.0", &format!("size = {bad}"));
+            let err = Tokens::parse(&theme).unwrap_err();
+            assert!(err.contains("text.size"), "{bad}: {err}");
+        }
+        let wide = DEFAULT_THEME.replace("rail_width = 72.0", "rail_width = 5000.0");
+        assert!(Tokens::parse(&wide)
+            .unwrap_err()
+            .contains("shape.rail_width"));
     }
 
     #[test]
