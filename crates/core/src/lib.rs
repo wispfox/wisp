@@ -1,0 +1,14 @@
+//! Discord protocol layer for Wispcord.
+//!
+//! Nothing in here knows about a UI. Frontends log in through [`auth`], talk to
+//! the REST API through [`http::Http`] and receive live events from
+//! [`gateway::spawn`].
+
+pub mod auth;
+pub mod error;
+pub mod gateway;
+pub mod http;
+pub mod model;
+
+pub use auth::Token;
+pub use error::{Error, Result};

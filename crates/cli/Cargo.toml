@@ -1,0 +1,20 @@
+[package]
+name = "wispcord-cli"
+description = "Terminal frontend for testing Wispcord's protocol layer"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "wispcord-cli"
+path = "src/main.rs"
+
+[dependencies]
+wispcord-core.workspace = true
+anyhow.workspace = true
+qrcode.workspace = true
+rpassword.workspace = true
+rustls.workspace = true
+tokio.workspace = true
+tracing-subscriber.workspace = true
