@@ -1,0 +1,317 @@
+//! Theme tokens and the widget styles built from them.
+//!
+//! Every colour and size in the UI comes from [`Tokens`], so a theme file can
+//! restyle the whole app. The format is documented in `docs/themes.md`.
+
+use std::path::PathBuf;
+
+use iced::widget::{button, container, text_input};
+use iced::{Background, Border, Color, Theme};
+use serde::{Deserialize, Deserializer};
+
+/// The theme format version this build understands.
+pub const FORMAT: u32 = 1;
+
+const DEFAULT_THEME: &str = include_str!("../themes/discord-dark.toml");
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Tokens {
+    pub name: String,
+    pub format: u32,
+    pub colors: Colors,
+    pub shape: Shape,
+    pub text: TextSizes,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct Colors {
+    #[serde(deserialize_with = "hex")]
+    pub rail: Color,
+    #[serde(deserialize_with = "hex")]
+    pub sidebar: Color,
+    #[serde(deserialize_with = "hex")]
+    pub user_panel: Color,
+    #[serde(deserialize_with = "hex")]
+    pub chat: Color,
+    #[serde(deserialize_with = "hex")]
+    pub input: Color,
+    #[serde(deserialize_with = "hex")]
+    pub hover: Color,
+    #[serde(deserialize_with = "hex")]
+    pub selected: Color,
+    #[serde(deserialize_with = "hex")]
+    pub text: Color,
+    #[serde(deserialize_with = "hex")]
+    pub text_strong: Color,
+    #[serde(deserialize_with = "hex")]
+    pub text_muted: Color,
+    #[serde(deserialize_with = "hex")]
+    pub accent: Color,
+    #[serde(deserialize_with = "hex")]
+    pub accent_text: Color,
+    #[serde(deserialize_with = "hex")]
+    pub danger: Color,
+    #[serde(deserialize_with = "hex")]
+    pub warning: Color,
+    #[serde(deserialize_with = "hex")]
+    pub success: Color,
+    #[serde(deserialize_with = "hex")]
+    pub qr_cell: Color,
+    #[serde(deserialize_with = "hex")]
+    pub qr_background: Color,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct Shape {
+    pub radius: f32,
+    pub server_icon: f32,
+    pub rail_width: f32,
+    pub sidebar_width: f32,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct TextSizes {
+    pub size: f32,
+    pub small: f32,
+    pub header: f32,
+}
+
+fn hex<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Color, D::Error> {
+    let raw = String::deserialize(deserializer)?;
+    parse_hex(&raw).ok_or_else(|| serde::de::Error::custom(format!("invalid colour {raw:?}")))
+}
+
+/// Parses `#rrggbb` or `#rrggbbaa`.
+fn parse_hex(raw: &str) -> Option<Color> {
+    let digits = raw.strip_prefix('#')?;
+    if !digits.is_ascii() || !matches!(digits.len(), 6 | 8) {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(&digits[i..i + 2], 16).ok();
+    let (r, g, b) = (byte(0)?, byte(2)?, byte(4)?);
+    let a = if digits.len() == 8 { byte(6)? } else { 255 };
+    Some(Color::from_rgba8(r, g, b, f32::from(a) / 255.0))
+}
+
+impl Tokens {
+    pub fn builtin() -> Self {
+        toml::from_str(DEFAULT_THEME).expect("the built-in theme is valid")
+    }
+
+    /// Loads `theme.toml` from the config folder if there is one. Returns the
+    /// built-in theme plus a warning when the file can't be used.
+    pub fn load() -> (Self, Option<String>) {
+        let Some(path) = user_theme_path() else {
+            return (Self::builtin(), None);
+        };
+        let raw = match std::fs::read_to_string(&path) {
+            Ok(raw) => raw,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return (Self::builtin(), None)
+            }
+            Err(err) => {
+                let warning = format!("couldn't read {}: {err}", path.display());
+                return (Self::builtin(), Some(warning));
+            }
+        };
+        match Self::parse(&raw) {
+            Ok(tokens) => (tokens, None),
+            Err(err) => (
+                Self::builtin(),
+                Some(format!("{} isn't a valid theme: {err}", path.display())),
+            ),
+        }
+    }
+
+    fn parse(raw: &str) -> Result<Self, String> {
+        let tokens: Self = toml::from_str(raw).map_err(|e| e.to_string())?;
+        if tokens.format != FORMAT {
+            return Err(format!(
+                "format {} isn't supported, this version reads format {FORMAT}",
+                tokens.format
+            ));
+        }
+        Ok(tokens)
+    }
+
+    /// The iced theme, so widgets we don't style ourselves still match.
+    pub fn iced_theme(&self) -> Theme {
+        let c = &self.colors;
+        Theme::custom(
+            self.name.clone(),
+            iced::theme::Palette {
+                background: c.chat,
+                text: c.text,
+                primary: c.accent,
+                success: c.success,
+                warning: c.warning,
+                danger: c.danger,
+            },
+        )
+    }
+}
+
+pub fn user_theme_path() -> Option<PathBuf> {
+    directories::ProjectDirs::from("", "", "wispcord")
+        .map(|dirs| dirs.config_dir().join("theme.toml"))
+}
+
+pub fn panel(background: Color, text: Color) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(background)),
+        text_color: Some(text),
+        ..container::Style::default()
+    }
+}
+
+pub fn rounded_panel(
+    background: Color,
+    text: Color,
+    radius: f32,
+) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(background)),
+        text_color: Some(text),
+        border: Border::default().rounded(radius),
+        ..container::Style::default()
+    }
+}
+
+/// Sidebar entries and server icons: transparent until hovered or selected.
+pub fn nav_button(
+    colors: Colors,
+    radius: f32,
+    selected: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let background = match (selected, status) {
+            (true, _) => Some(colors.selected),
+            (false, button::Status::Hovered | button::Status::Pressed) => Some(colors.hover),
+            _ => None,
+        };
+        let text_color = if selected || matches!(status, button::Status::Hovered) {
+            colors.text_strong
+        } else {
+            colors.text_muted
+        };
+        button::Style {
+            background: background.map(Background::Color),
+            text_color,
+            border: Border::default().rounded(radius),
+            ..button::Style::default()
+        }
+    }
+}
+
+/// Round server icons that turn into the accent colour when active.
+pub fn server_button(
+    colors: Colors,
+    size: f32,
+    radius: f32,
+    selected: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let active =
+            selected || matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: Some(Background::Color(if active {
+                colors.accent
+            } else {
+                colors.chat
+            })),
+            text_color: if active {
+                colors.accent_text
+            } else {
+                colors.text
+            },
+            // Discord shows round icons that become rounded squares when active.
+            border: Border::default().rounded(if active { radius * 2.0 } else { size / 2.0 }),
+            ..button::Style::default()
+        }
+    }
+}
+
+pub fn primary_button(
+    colors: Colors,
+    radius: f32,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let background = match status {
+            button::Status::Disabled => colors.selected,
+            button::Status::Hovered | button::Status::Pressed => darken(colors.accent, 0.1),
+            button::Status::Active => colors.accent,
+        };
+        button::Style {
+            background: Some(Background::Color(background)),
+            text_color: colors.accent_text,
+            border: Border::default().rounded(radius),
+            ..button::Style::default()
+        }
+    }
+}
+
+pub fn link_button(colors: Colors) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| button::Style {
+        background: None,
+        text_color: match status {
+            button::Status::Hovered | button::Status::Pressed => colors.text_strong,
+            _ => colors.text_muted,
+        },
+        ..button::Style::default()
+    }
+}
+
+pub fn input(
+    colors: Colors,
+    radius: f32,
+) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
+    move |_, _| text_input::Style {
+        background: Background::Color(colors.input),
+        border: Border::default().rounded(radius),
+        icon: colors.text_muted,
+        placeholder: colors.text_muted,
+        value: colors.text,
+        selection: Color {
+            a: 0.4,
+            ..colors.accent
+        },
+    }
+}
+
+fn darken(color: Color, amount: f32) -> Color {
+    Color {
+        r: (color.r - amount).max(0.0),
+        g: (color.g - amount).max(0.0),
+        b: (color.b - amount).max(0.0),
+        a: color.a,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_theme_parses() {
+        let tokens = Tokens::builtin();
+        assert_eq!(tokens.format, FORMAT);
+        assert!(Tokens::parse(DEFAULT_THEME).is_ok());
+    }
+
+    #[test]
+    fn parses_hex_colours() {
+        assert_eq!(parse_hex("#ff0000"), Some(Color::from_rgb8(255, 0, 0)));
+        assert_eq!(parse_hex("#00000080").map(|c| c.a), Some(128.0 / 255.0));
+        assert_eq!(parse_hex("ff0000"), None);
+        assert_eq!(parse_hex("#ff00"), None);
+        assert_eq!(parse_hex("#gg0000"), None);
+        // Multi-byte input must not panic on slicing.
+        assert_eq!(parse_hex("#ééé"), None);
+    }
+
+    #[test]
+    fn rejects_other_formats() {
+        let newer = DEFAULT_THEME.replace("format = 1", "format = 2");
+        assert!(Tokens::parse(&newer).unwrap_err().contains("format 2"));
+    }
+}

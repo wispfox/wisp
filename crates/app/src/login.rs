@@ -1,0 +1,251 @@
+//! The login screen: QR code by default, pasting a token as a fallback.
+
+use iced::font::Weight;
+use iced::task::{self, Task};
+use iced::widget::{button, center, column, container, qr_code, text, text_input};
+use iced::{Center, Element, Fill, Font};
+use wispcord_core::auth::remote::{PendingUser, RemoteAuthEvent};
+use wispcord_core::text::clean;
+use wispcord_core::Token;
+
+use crate::app::Message;
+use crate::tasks;
+use crate::theme::{self, Tokens};
+
+pub struct Login {
+    mode: Mode,
+    qr: Option<qr_code::Data>,
+    scanned: Option<PendingUser>,
+    error: Option<String>,
+    token_input: String,
+    checking: bool,
+    /// Aborts the QR login when dropped.
+    qr_task: Option<task::Handle>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Qr,
+    Token,
+}
+
+#[derive(Debug, Clone)]
+pub enum Msg {
+    Remote(RemoteAuthEvent),
+    QrDone(Result<Token, String>),
+    RetryQr,
+    UseToken,
+    TokenChanged(String),
+    SubmitToken,
+}
+
+pub enum Outcome {
+    Task(Task<Message>),
+    /// The user has a token to check.
+    Token(Token),
+}
+
+impl Login {
+    pub fn start(error: Option<String>) -> (Self, Task<Message>) {
+        let mut login = Self {
+            mode: Mode::Qr,
+            qr: None,
+            scanned: None,
+            error,
+            token_input: String::new(),
+            checking: false,
+            qr_task: None,
+        };
+        let task = login.restart_qr();
+        (login, task)
+    }
+
+    fn restart_qr(&mut self) -> Task<Message> {
+        let (task, handle) = tasks::qr_login();
+        self.mode = Mode::Qr;
+        self.qr = None;
+        self.scanned = None;
+        self.qr_task = Some(handle.abort_on_drop());
+        task
+    }
+
+    pub fn update(&mut self, msg: Msg) -> Outcome {
+        match msg {
+            Msg::Remote(RemoteAuthEvent::QrCode { url }) => {
+                self.qr = qr_code::Data::new(url).ok();
+                self.scanned = None;
+                self.error = None;
+            }
+            Msg::Remote(RemoteAuthEvent::Scanned(user)) => self.scanned = Some(user),
+            Msg::QrDone(Ok(token)) => {
+                self.qr_task = None;
+                return Outcome::Token(token);
+            }
+            Msg::QrDone(Err(err)) => {
+                self.qr_task = None;
+                self.qr = None;
+                self.scanned = None;
+                self.error = Some(err);
+            }
+            Msg::RetryQr => {
+                self.error = None;
+                return Outcome::Task(self.restart_qr());
+            }
+            Msg::UseToken => {
+                self.mode = Mode::Token;
+                self.qr_task = None;
+                self.qr = None;
+                self.scanned = None;
+                self.error = None;
+            }
+            Msg::TokenChanged(value) => self.token_input = value,
+            Msg::SubmitToken => {
+                let token = Token::new(&self.token_input);
+                if token.is_empty() {
+                    self.error = Some("Paste a token first.".into());
+                } else {
+                    self.token_input.clear();
+                    return Outcome::Token(token);
+                }
+            }
+        }
+        Outcome::Task(Task::none())
+    }
+
+    pub fn checking(&mut self) {
+        self.checking = true;
+        self.error = None;
+    }
+
+    /// Logging in with the token failed. QR login needs a fresh code.
+    pub fn failed(&mut self, error: String) -> Task<Message> {
+        self.checking = false;
+        self.error = Some(error);
+        match self.mode {
+            Mode::Qr => self.restart_qr(),
+            Mode::Token => Task::none(),
+        }
+    }
+
+    pub fn view<'a>(&'a self, tokens: &'a Tokens) -> Element<'a, Message> {
+        let c = tokens.colors;
+        let s = tokens.shape;
+        let bold = Font {
+            weight: Weight::Bold,
+            ..Font::DEFAULT
+        };
+
+        let mut card = column![
+            text("Welcome to Wispcord")
+                .size(24)
+                .font(bold)
+                .color(c.text_strong),
+            text(match self.mode {
+                Mode::Qr => "Scan the QR code with the Discord mobile app to log in.",
+                Mode::Token => "Paste your Discord token to log in.",
+            })
+            .color(c.text_muted),
+        ]
+        .spacing(16)
+        .align_x(Center)
+        .width(440);
+
+        if self.checking {
+            card = card.push(text("Logging in...").color(c.text));
+        } else {
+            card = card.push(match self.mode {
+                Mode::Qr => self.qr_view(tokens),
+                Mode::Token => self.token_view(tokens),
+            });
+        }
+
+        if let Some(error) = &self.error {
+            card = card.push(text(clean(error).into_owned()).color(c.danger));
+            if self.mode == Mode::Qr && self.qr_task.is_none() && !self.checking {
+                card = card.push(
+                    button(text("Try again"))
+                        .padding([8, 16])
+                        .style(theme::primary_button(c, s.radius))
+                        .on_press(Message::Login(Msg::RetryQr)),
+                );
+            }
+        }
+
+        let switch = match self.mode {
+            Mode::Qr => button(text("Log in with a token instead").size(tokens.text.small))
+                .style(theme::link_button(c))
+                .on_press(Message::Login(Msg::UseToken)),
+            Mode::Token => button(text("Log in with a QR code instead").size(tokens.text.small))
+                .style(theme::link_button(c))
+                .on_press(Message::Login(Msg::RetryQr)),
+        };
+        card = card.push(switch);
+
+        container(center(
+            container(card).padding(32).style(theme::rounded_panel(
+                c.sidebar,
+                c.text,
+                s.radius * 2.0,
+            )),
+        ))
+        .width(Fill)
+        .height(Fill)
+        .style(theme::panel(c.rail, c.text))
+        .into()
+    }
+
+    fn qr_view<'a>(&'a self, tokens: &'a Tokens) -> Element<'a, Message> {
+        let c = tokens.colors;
+        if let Some(user) = &self.scanned {
+            return column![
+                text(format!("Logging in as {}", clean(&user.username)))
+                    .size(tokens.text.header)
+                    .color(c.text_strong),
+                text("Confirm the login on your phone.").color(c.text_muted),
+            ]
+            .spacing(8)
+            .align_x(Center)
+            .into();
+        }
+        match &self.qr {
+            Some(data) => container(qr_code(data).cell_size(5).style(move |_| qr_code::Style {
+                cell: c.qr_cell,
+                background: c.qr_background,
+            }))
+            .padding(12)
+            .style(theme::rounded_panel(
+                c.qr_background,
+                c.qr_cell,
+                tokens.shape.radius,
+            ))
+            .into(),
+            None if self.qr_task.is_some() => {
+                text("Getting a QR code...").color(c.text_muted).into()
+            }
+            None => column![].into(),
+        }
+    }
+
+    fn token_view<'a>(&'a self, tokens: &'a Tokens) -> Element<'a, Message> {
+        let c = tokens.colors;
+        let s = tokens.shape;
+        column![
+            text_input("Token", &self.token_input)
+                .secure(true)
+                .on_input(|value| Message::Login(Msg::TokenChanged(value)))
+                .on_submit(Message::Login(Msg::SubmitToken))
+                .padding(10)
+                .style(theme::input(c, s.radius)),
+            button(center(text("Log in")).height(20))
+                .width(Fill)
+                .padding(10)
+                .style(theme::primary_button(c, s.radius))
+                .on_press(Message::Login(Msg::SubmitToken)),
+            text("Pasting a token copied from another session can log that session out.")
+                .size(tokens.text.small)
+                .color(c.text_muted),
+        ]
+        .spacing(12)
+        .into()
+    }
+}
