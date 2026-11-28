@@ -276,12 +276,11 @@ impl Chat {
             }
             Event::Resumed => self.status = Status::Online,
             Event::Reconnecting { delay, reason, .. } => {
-                self.status = Status::Reconnecting(format!(
-                    "{reason}, retrying in {}s",
-                    delay.as_secs().max(1)
-                ));
+                self.status = Status::Reconnecting(reconnect_text(reason, *delay));
             }
-            Event::Closed(err) => self.status = Status::Offline(err.to_string()),
+            Event::Closed(err) => {
+                self.status = Status::Offline(clean(&err.to_string()).into_owned());
+            }
             Event::MessageCreate(message) => {
                 if let Some(typists) = self.typing.get_mut(&message.channel_id) {
                     typists.retain(|(user, _, _)| *user != message.author.id);
@@ -938,6 +937,12 @@ fn scroll_to_newest() -> Task<Message> {
     operation::snap_to(Id::new(MESSAGES), RelativeOffset::START)
 }
 
+/// The reason comes from Discord's close frame, so it's cleaned like any other
+/// text from Discord.
+fn reconnect_text(reason: &str, delay: Duration) -> String {
+    format!("{}, retrying in {}s", clean(reason), delay.as_secs().max(1))
+}
+
 fn parse_time(timestamp: &str) -> Option<DateTime<Local>> {
     DateTime::parse_from_rfc3339(timestamp)
         .ok()
@@ -992,6 +997,12 @@ mod tests {
         assert_eq!(initials("my cool server here"), "mcs");
         assert_eq!(initials("  --  "), "?");
         assert_eq!(initials("(Gaming) Club"), "GC");
+    }
+
+    #[test]
+    fn reconnect_reason_is_cleaned() {
+        let text = reconnect_text("closed\u{1b}[2J\u{202E}", Duration::from_millis(400));
+        assert_eq!(text, "closed[2J, retrying in 1s");
     }
 
     #[test]
