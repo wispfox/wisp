@@ -13,6 +13,9 @@ use crate::{Error, Result, Token};
 
 pub const API_BASE: &str = "https://discord.com/api/v9";
 
+/// Sent as the HTTP `User-Agent` and as `browser_user_agent` on identify.
+pub const USER_AGENT: &str = concat!("Wispcord/", env!("CARGO_PKG_VERSION"));
+
 const MAX_RATE_LIMIT_RETRIES: u32 = 3;
 const MAX_RATE_LIMIT_WAIT: f64 = 60.0;
 
@@ -31,7 +34,7 @@ impl Http {
 
         let client = reqwest::Client::builder()
             .default_headers(headers)
-            .user_agent(concat!("Wispcord/", env!("CARGO_PKG_VERSION")))
+            .user_agent(USER_AGENT)
             .build()?;
         Ok(Self { client })
     }
