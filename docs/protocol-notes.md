@@ -19,13 +19,18 @@ Mark anything not yet confirmed against the real service as **unverified**.
 - **Observed 2026-11-28:** with only `os` (lowercase), `browser` and `device`
   in `properties`, a valid token got hello but no READY and no close (silence
   for over 30s). A bad token is closed with 4004 right away.
-- With `capabilities: 0`, READY guilds are expected to be the legacy shape
-  (`name` and `channels` at the top level). Newer capability flags nest the
-  name under `properties`. `model::Guild` handles both. **Unverified.**
+- **Verified 2026-11-28:** with the full `properties` set, READY arrives,
+  followed by live `MESSAGE_CREATE` events.
+- READY guilds come either in the legacy shape (`name` and `channels` at the
+  top level) or, with newer capability flags, with the name nested under
+  `properties`. `model::Guild` handles both. With `capabilities: 0`, server
+  names and channels show correctly (verified 2026-11-28; which of the two
+  shapes was used wasn't logged).
 - Channels inside READY guilds have no `guild_id`; we fill it in after parsing.
-- DMs come in READY as `private_channels`. Depending on capabilities they
-  carry either full `recipients` or just `recipient_ids`. **Unverified** which
-  one capabilities 0 gives.
+- DMs come in READY as `private_channels`, carrying either full `recipients`
+  or just `recipient_ids` depending on capabilities. With `capabilities: 0`
+  they carry full `recipients`, since DM names show correctly (verified
+  2026-11-28).
 - Close code 4004 means the token was rejected.
 - The first heartbeat is sent after `heartbeat_interval * random(0..1)`.
 
@@ -68,5 +73,7 @@ doesn't log in on every run.
 ## Tokens
 
 - Pasting a token taken from another session has been seen to log the account
-  out of all sessions. QR login gets a fresh token for this client, which is
-  expected to avoid that. **Unverified.**
+  out of all sessions. QR login gets a fresh token for this client, and other
+  sessions stayed logged in after a QR login (verified 2026-11-28).
+- The token from QR login keeps working across runs when saved and reused
+  (verified 2026-11-28).

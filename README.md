@@ -10,9 +10,9 @@ No Electron, no web view.
 
 ## Status
 
-Working towards 0.1.0 (see [PLAN.md](PLAN.md)): a terminal client that can log in, list
-your servers and DMs, show messages live and send messages. There is no GUI
-yet.
+Version 0.1.0: a terminal client that can log in, list your servers and DMs,
+show messages live and send messages. There is no GUI yet. Next up is 0.2.0, a
+more solid core (see [PLAN.md](PLAN.md)).
 
 ## Building
 

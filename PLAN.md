@@ -196,12 +196,12 @@ return to the login screen.
 
 ### 0.1.0: Spike (proves the protocol works)
 - [x] Workspace + `core` + `cli` crates
-- [ ] CI building on Windows + Linux
-- [ ] QR login in the terminal (draw the QR with Unicode blocks) + paste-token flag
-- [ ] Connect to the gateway with a token, heartbeat, identify
-- [ ] Parse `READY`: print guilds and channels
-- [ ] Stream `MESSAGE_CREATE` to the terminal
-- [ ] Send a message via REST
+- [x] CI building on Windows + Linux
+- [x] QR login in the terminal (draw the QR with Unicode blocks) + paste-token flag
+- [x] Connect to the gateway with a token, heartbeat, identify
+- [x] Parse `READY`: print guilds and channels
+- [x] Stream `MESSAGE_CREATE` to the terminal
+- [x] Send a message via REST
 
 **Done when:** you can chat in a channel from the terminal.
 
