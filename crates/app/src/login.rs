@@ -1,5 +1,7 @@
 //! The login screen: QR code by default, pasting a token as a fallback.
 
+use std::fmt;
+
 use iced::font::Weight;
 use iced::task::{self, Task};
 use iced::widget::{button, center, column, container, qr_code, text, text_input};
@@ -35,8 +37,19 @@ pub enum Msg {
     QrDone(Result<Token, String>),
     RetryQr,
     UseToken,
-    TokenChanged(String),
+    TokenChanged(Secret),
     SubmitToken,
+}
+
+/// What's typed into the token field. Every keystroke becomes a UI message, so
+/// `Debug` is redacted to keep the token out of anything that logs messages.
+#[derive(Clone)]
+pub struct Secret(String);
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(<redacted>)")
+    }
 }
 
 pub enum Outcome {
@@ -98,7 +111,7 @@ impl Login {
                 self.scanned = None;
                 self.error = None;
             }
-            Msg::TokenChanged(value) => self.token_input = value,
+            Msg::TokenChanged(Secret(value)) => self.token_input = value,
             Msg::SubmitToken => {
                 let token = Token::new(&self.token_input);
                 if token.is_empty() {
@@ -232,7 +245,7 @@ impl Login {
         column![
             text_input("Token", &self.token_input)
                 .secure(true)
-                .on_input(|value| Message::Login(Msg::TokenChanged(value)))
+                .on_input(|value| Message::Login(Msg::TokenChanged(Secret(value))))
                 .on_submit(Message::Login(Msg::SubmitToken))
                 .padding(10)
                 .style(theme::input(c, s.radius)),
@@ -247,5 +260,16 @@ impl Login {
         ]
         .spacing(12)
         .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_token_is_redacted_in_debug() {
+        let msg = Msg::TokenChanged(Secret("mfa.supersecret".into()));
+        assert!(!format!("{msg:?}").contains("supersecret"));
     }
 }
