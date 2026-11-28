@@ -9,7 +9,16 @@ Mark anything not yet confirmed against the real service as **unverified**.
 - URL: `wss://gateway.discord.gg/?v=9&encoding=json`. The official client uses
   API v9, so we do too.
 - User accounts identify without `intents`. We send `capabilities: 0`,
-  `compress: false` and `properties { os, browser: "Wispcord", device: "" }`.
+  `compress: false` and a `properties` object.
+- Per docs.discord.food, official clients always send these `properties`:
+  `os` (`Windows`, `Linux`, `Mac OS X`), `browser`, `browser_user_agent` (should
+  match the User-Agent header), `browser_version`, `client_build_number`,
+  `release_channel`, `system_locale`, `client_app_state`. We send all of them
+  truthfully (`browser: "Wispcord"`, our own version and user agent) except
+  `client_build_number`, since the only valid values are Discord's own builds.
+- **Observed 2026-11-28:** with only `os` (lowercase), `browser` and `device`
+  in `properties`, a valid token got hello but no READY and no close (silence
+  for over 30s). A bad token is closed with 4004 right away.
 - With `capabilities: 0`, READY guilds are expected to be the legacy shape
   (`name` and `channels` at the top level). Newer capability flags nest the
   name under `properties`. `model::Guild` handles both. **Unverified.**
@@ -42,13 +51,19 @@ Gateway: `wss://remote-auth-gateway.discord.gg/?v=2`. Requires the header
    returns `{ encrypted_token }`. Decrypt it with the same key to get the token.
 9. Server may send `cancel` if the user declines on the phone.
 
-**Verified 2026-11-28:** steps 1 to 5 (hello, init, nonce proof, QR fingerprint). Steps 6 to 9 still need a real scan.
+**Verified 2026-11-28:** the full flow, steps 1 to 8, including a real scan,
+the user payload and the ticket exchange. No captcha was asked for. The
+`cancel` path (step 9) is untested.
 
 Older docs describe a `finish { encrypted_token }` message instead of steps
 7 and 8. We only handle the ticket flow.
 
-**Unverified:** whether step 8 sometimes returns a captcha challenge. If it
-does, we currently show an error.
+**Observed 2026-11-28:** step 8 returned HTTP 400 asking for a captcha after
+about four QR logins within an hour. The first two logins needed none. The
+response names the captcha service and site key; the official client shows
+the captcha, then retries the request with the solved key. We don't support
+that yet (planned for the GUI, see PLAN.md), and the CLI saves the token so it
+doesn't log in on every run.
 
 ## Tokens
 

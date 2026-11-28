@@ -13,4 +13,6 @@ All notable changes are listed here. The format follows
 - `wispcord-core`: gateway connection (identify, heartbeat, READY and MESSAGE_CREATE)
 - `wispcord-core`: REST client for current user, message history and sending, with 429 retries
 - `wispcord-cli`: terminal client for logging in, browsing servers, channels and DMs, reading and sending messages
+- `wispcord-core`, `wispcord-cli`: save the login in the OS credential store and reuse it; `--logout` removes it
+- `wispcord-core`: send the full set of client properties on identify
 - CI on Windows and Linux
