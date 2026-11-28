@@ -13,3 +13,24 @@ dependencies (TLS is rustls, not OpenSSL).
   Windows console (`conhost`) may render it badly. The QR code is drawn for a
   dark background by default; use `--light-terminal` otherwise.
 - **Hidden token input** (`--token`) uses `rpassword`, which works on both.
+
+## Saved login
+
+Both clients store the token with `keyring`: in the Windows Credential
+Manager, and through the Secret Service on Linux (GNOME Keyring, KWallet's
+Secret Service support, KeePassXC). On Linux without a running Secret Service
+the login can't be saved, and you have to log in on every start.
+
+## GUI (0.3.0)
+
+The GUI uses iced with its wgpu renderer (Vulkan, Metal, DX12 or OpenGL),
+and falls back to the tiny-skia software renderer when no GPU backend works.
+
+- **Windows:** nothing extra to install.
+- **Linux:** windowing (winit) loads the X11 or Wayland libraries and
+  `libxkbcommon` at runtime, so those need to be installed, as they are on
+  any desktop. For hardware rendering you need Vulkan or OpenGL drivers. Not
+  tested on Linux yet.
+- **Font:** iced bundles Fira Sans as the default UI font, so text looks the
+  same on both platforms. Characters it doesn't cover (most emoji, some
+  scripts) come from system fonts through cosmic-text.

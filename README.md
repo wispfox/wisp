@@ -12,8 +12,11 @@ No Electron, no web view.
 
 Version 0.2.0: a terminal client that logs in, lists your servers, channels
 and DMs (respecting permissions), shows messages live with edits, deletions
-and reactions, loads older history, and reconnects by itself. There is no GUI
-yet. Next up is 0.3.0, the first GUI (see [PLAN.md](PLAN.md)).
+and reactions, loads older history, and reconnects by itself.
+
+The first GUI is in progress for 0.3.0 (see [PLAN.md](PLAN.md)): QR and token
+login, servers, channels, DMs, reading and sending messages, and typing
+indicators.
 
 ## Building
 
@@ -23,6 +26,16 @@ libraries are required on either platform.
 ```sh
 cargo build --release
 ```
+
+## Running the GUI
+
+```sh
+cargo run -p wispcord-app --release
+```
+
+It uses the same saved login as the terminal client. If there's none, it shows
+a QR code to scan with the Discord mobile app, or you can paste a token. To
+change colours and sizes, see [docs/themes.md](docs/themes.md).
 
 ## Running the terminal client
 
@@ -66,4 +79,5 @@ never contain your token.
 - [docs/architecture.md](docs/architecture.md): how the code is laid out
 - [docs/protocol-notes.md](docs/protocol-notes.md): Discord behaviour that isn't officially documented
 - [docs/platforms.md](docs/platforms.md): Windows/Linux notes
+- [docs/themes.md](docs/themes.md): theme file format
 - [CHANGELOG.md](CHANGELOG.md)

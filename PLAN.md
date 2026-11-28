@@ -215,14 +215,14 @@ return to the login screen.
 - [x] Voice states in store (who's in which voice channel), shown read-only
 
 ### 0.3.0: Basic GUI
-- [ ] Discord-like layout: server rail | channel sidebar + user panel | messages | (member list later)
-- [ ] All styling from theme tokens (default "Discord Dark" theme)
-- [ ] Login screen: QR code (with phone-confirm preview) + "use token instead" option
-- [ ] Keyring storage, auto-login, log out, handling for expired/revoked tokens (the CLI already does this)
+- [x] Discord-like layout: server rail | channel sidebar + user panel | messages | (member list later)
+- [x] All styling from theme tokens (default "Discord Dark" theme)
+- [x] Login screen: QR code (with phone-confirm preview) + "use token instead" option
+- [x] Keyring storage, auto-login, log out, handling for expired/revoked tokens (the CLI already does this)
 - [ ] Show Discord's captcha in a web view when login asks for one, for the user to solve
-- [ ] Message list with scroll-back (virtualized)
-- [ ] Message input, send, typing indicator
-- [ ] DMs view
+- [x] Message list with scroll-back (virtualized)
+- [x] Message input, send, typing indicator
+- [x] DMs view
 
 **Done when:** you can use it instead of the official client for basic text chat.
 

@@ -6,9 +6,10 @@
 |---|---|---|
 | `wispcord-core` | `crates/core` | Discord protocol and state. No UI code. |
 | `wispcord-cli` | `crates/cli` | Terminal frontend used to test `core` |
+| `wispcord-app` | `crates/app` | The iced GUI, binary `wispcord` |
 
-Planned: `wispcord-voice`, `wispcord-media`, `wispcord-plugin` and the iced
-GUI `wispcord-app` (see [PLAN.md](../PLAN.md)).
+Planned: `wispcord-voice`, `wispcord-media` and `wispcord-plugin` (see
+[PLAN.md](../PLAN.md)).
 
 ## `wispcord-core`
 
@@ -68,6 +69,33 @@ Live messages are capped at 500 per channel (oldest dropped first). History
 loaded by scrolling back can grow a channel up to 5000. Messages are sorted by
 id, which is also creation order, and duplicates from replayed events are
 ignored.
+
+## `wispcord-app`
+
+An iced application with three screens: starting (checking the saved login),
+login and chat.
+
+- `app.rs`: top-level state and message routing between screens.
+- `login.rs`: QR login (the default) and pasting a token.
+- `chat.rs`: the main screen. Owns the `Store`, the `Http` client and the
+  gateway connection.
+- `tasks.rs`: everything async. Core's errors aren't `Clone`, so results are
+  turned into strings before they become UI messages.
+- `theme.rs`: theme tokens (see [themes.md](themes.md)) and the widget styles
+  built from them. Widgets never use colours directly.
+
+The gateway runs inside an iced task as a stream of messages. Its abort
+handle lives in the chat screen, so leaving the screen (logging out) closes
+the connection. The QR login works the same way.
+
+The message list renders at most the newest 50 messages of a channel, plus
+50 more each time you scroll to the top, and only fetches older history
+from Discord once everything cached is shown. It is anchored to the bottom,
+so loading older messages doesn't move what you're looking at. Note that
+iced then reports the scroll offset from the bottom.
+
+All text from Discord goes through `wispcord_core::text::clean` before it is
+shown, which removes control characters and bidi overrides.
 
 ## TLS
 

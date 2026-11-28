@@ -18,7 +18,19 @@ All notable changes are listed here. The format follows
 
 ### Added
 
+- `wispcord-app`: the first GUI (binary `wispcord`), built with iced
+  - QR code login with a "confirm on your phone" step, pasting a token as a fallback, and reusing the saved login
+  - Server list, channel list in sidebar order with categories and voice members, DMs, and your name and connection status with a logout button
+  - Message list grouped by author, with edits, attachments and reactions, that loads older messages as you scroll up
+  - Message box with typing indicators both ways, and a read-only notice where you can't send
+  - All colours and sizes come from a theme file; a `theme.toml` in the config folder replaces the built-in "Discord Dark" theme
+- `wispcord-core`: `TYPING_START` events and `Http::trigger_typing`
+- `wispcord-core`: `text::clean` for making text from Discord safe to display, shared by both clients
 - `cargo audit` in CI
+
+### Changed
+
+- Minimum Rust version is now 1.88 (iced 0.14 needs it)
 
 ## [0.2.0] - 2026-11-28
 
