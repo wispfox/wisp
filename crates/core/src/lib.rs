@@ -9,6 +9,9 @@ pub mod error;
 pub mod gateway;
 pub mod http;
 pub mod model;
+pub mod permissions;
+mod ratelimit;
+pub mod store;
 
 pub use auth::Token;
 pub use error::{Error, Result};

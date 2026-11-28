@@ -6,6 +6,8 @@
 
 use serde::Deserialize;
 
+use crate::permissions::Permissions;
+
 /// Discord IDs are 64-bit snowflakes sent as strings.
 pub type Id = String;
 
@@ -91,6 +93,95 @@ pub struct Channel {
     pub recipients: Vec<User>,
     #[serde(default)]
     pub recipient_ids: Vec<Id>,
+    #[serde(default)]
+    pub permission_overwrites: Vec<PermissionOverwrite>,
+    #[serde(default)]
+    pub last_message_id: Option<Id>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverwriteKind {
+    Role,
+    Member,
+}
+
+impl<'de> Deserialize<'de> for OverwriteKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match u8::deserialize(deserializer)? {
+            0 => Ok(Self::Role),
+            1 => Ok(Self::Member),
+            other => Err(serde::de::Error::custom(format!(
+                "unknown overwrite type {other}"
+            ))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PermissionOverwrite {
+    /// A role id (the guild id for `@everyone`) or a user id.
+    pub id: Id,
+    #[serde(rename = "type")]
+    pub kind: OverwriteKind,
+    #[serde(default)]
+    pub allow: Permissions,
+    #[serde(default)]
+    pub deny: Permissions,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Role {
+    pub id: Id,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub permissions: Permissions,
+    #[serde(default)]
+    pub position: i32,
+    #[serde(default)]
+    pub color: u32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Member {
+    #[serde(default)]
+    pub user: Option<User>,
+    /// Some payloads (e.g. `merged_members`) give the user id directly.
+    #[serde(default)]
+    pub user_id: Option<Id>,
+    #[serde(default)]
+    pub roles: Vec<Id>,
+    #[serde(default)]
+    pub nick: Option<String>,
+}
+
+impl Member {
+    pub fn user_id(&self) -> Option<&str> {
+        self.user
+            .as_ref()
+            .map(|u| u.id.as_str())
+            .or(self.user_id.as_deref())
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct VoiceState {
+    #[serde(default)]
+    pub guild_id: Option<Id>,
+    /// `None` means the user left voice.
+    #[serde(default)]
+    pub channel_id: Option<Id>,
+    pub user_id: Id,
+    #[serde(default)]
+    pub member: Option<Member>,
+    #[serde(default)]
+    pub self_mute: bool,
+    #[serde(default)]
+    pub self_deaf: bool,
+    #[serde(default)]
+    pub mute: bool,
+    #[serde(default)]
+    pub deaf: bool,
 }
 
 impl Channel {
@@ -120,7 +211,15 @@ pub struct Guild {
     #[serde(default)]
     properties: Option<GuildProperties>,
     #[serde(default)]
+    owner_id: Option<Id>,
+    #[serde(default)]
     pub channels: Vec<Channel>,
+    #[serde(default)]
+    pub roles: Vec<Role>,
+    #[serde(default)]
+    pub members: Vec<Member>,
+    #[serde(default)]
+    pub voice_states: Vec<VoiceState>,
     #[serde(default)]
     pub unavailable: bool,
 }
@@ -129,6 +228,8 @@ pub struct Guild {
 struct GuildProperties {
     #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
+    owner_id: Option<Id>,
 }
 
 impl Guild {
@@ -138,6 +239,57 @@ impl Guild {
             .or_else(|| self.properties.as_ref()?.name.as_deref())
             .unwrap_or("(unavailable server)")
     }
+
+    pub fn owner_id(&self) -> Option<&str> {
+        self.owner_id
+            .as_deref()
+            .or_else(|| self.properties.as_ref()?.owner_id.as_deref())
+    }
+
+    /// Channels and voice states inside guild payloads don't carry their
+    /// `guild_id`; fill it in.
+    pub(crate) fn fill_guild_ids(&mut self) {
+        for channel in &mut self.channels {
+            channel.guild_id.get_or_insert_with(|| self.id.clone());
+        }
+        for state in &mut self.voice_states {
+            state.guild_id.get_or_insert_with(|| self.id.clone());
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Emoji {
+    /// Set for custom emoji, `None` for unicode ones.
+    #[serde(default)]
+    pub id: Option<Id>,
+    /// The unicode emoji itself, or the custom emoji's name.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+impl Emoji {
+    pub fn same_as(&self, other: &Emoji) -> bool {
+        match (&self.id, &other.id) {
+            (Some(a), Some(b)) => a == b,
+            (None, None) => self.name == other.name,
+            _ => false,
+        }
+    }
+
+    pub fn label(&self) -> &str {
+        self.name.as_deref().unwrap_or("?")
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Reaction {
+    pub emoji: Emoji,
+    #[serde(default)]
+    pub count: u32,
+    /// Whether the current user reacted with this emoji.
+    #[serde(default)]
+    pub me: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -158,7 +310,76 @@ pub struct Message {
     /// ISO 8601, e.g. `2025-01-31T18:04:12.345000+00:00`.
     pub timestamp: String,
     #[serde(default)]
+    pub edited_timestamp: Option<String>,
+    #[serde(default)]
     pub attachments: Vec<Attachment>,
+    #[serde(default)]
+    pub reactions: Vec<Reaction>,
+}
+
+/// `MESSAGE_UPDATE` only carries the fields that changed.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MessageUpdate {
+    pub id: Id,
+    pub channel_id: Id,
+    #[serde(default)]
+    pub guild_id: Option<Id>,
+    #[serde(default)]
+    pub content: Option<String>,
+    #[serde(default)]
+    pub edited_timestamp: Option<String>,
+    #[serde(default)]
+    pub attachments: Option<Vec<Attachment>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MessageDelete {
+    pub id: Id,
+    pub channel_id: Id,
+    #[serde(default)]
+    pub guild_id: Option<Id>,
+}
+
+/// `MESSAGE_REACTION_ADD` and `MESSAGE_REACTION_REMOVE`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReactionChange {
+    pub user_id: Id,
+    pub channel_id: Id,
+    pub message_id: Id,
+    #[serde(default)]
+    pub guild_id: Option<Id>,
+    pub emoji: Emoji,
+}
+
+/// `GUILD_ROLE_CREATE` and `GUILD_ROLE_UPDATE`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RoleChange {
+    pub guild_id: Id,
+    pub role: Role,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RoleDelete {
+    pub guild_id: Id,
+    pub role_id: Id,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MemberUpdate {
+    pub guild_id: Id,
+    pub user: User,
+    #[serde(default)]
+    pub roles: Vec<Id>,
+    #[serde(default)]
+    pub nick: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct GuildDelete {
+    pub id: Id,
+    /// `true` means an outage, not that we left the guild.
+    #[serde(default)]
+    pub unavailable: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -171,15 +392,16 @@ pub struct Ready {
     pub guilds: Vec<Guild>,
     #[serde(default)]
     pub private_channels: Vec<Channel>,
+    /// Sent instead of per-guild `members` with some capability flags; one
+    /// list per entry in `guilds`, in the same order.
+    #[serde(default)]
+    pub merged_members: Vec<Vec<Member>>,
 }
 
 impl Ready {
-    /// Channels inside READY guilds don't carry their `guild_id`; fill it in.
     pub(crate) fn fill_guild_ids(&mut self) {
         for guild in &mut self.guilds {
-            for channel in &mut guild.channels {
-                channel.guild_id.get_or_insert_with(|| guild.id.clone());
-            }
+            guild.fill_guild_ids();
         }
     }
 }
@@ -223,5 +445,43 @@ mod tests {
         .unwrap();
         ready.fill_guild_ids();
         assert_eq!(ready.guilds[0].channels[0].guild_id.as_deref(), Some("10"));
+    }
+
+    #[test]
+    fn parses_overwrites_and_roles() {
+        let ch: Channel = serde_json::from_str(
+            r#"{"id":"1","type":0,"permission_overwrites":[
+                {"id":"10","type":0,"allow":"0","deny":"2048"},
+                {"id":"7","type":1,"allow":"1024","deny":"0"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(ch.permission_overwrites[0].kind, OverwriteKind::Role);
+        assert_eq!(ch.permission_overwrites[1].kind, OverwriteKind::Member);
+        assert!(ch.permission_overwrites[0]
+            .deny
+            .contains(Permissions::SEND_MESSAGES));
+
+        let role: Role =
+            serde_json::from_str(r#"{"id":"3","name":"mod","permissions":"8"}"#).unwrap();
+        assert!(role.permissions.contains(Permissions::ADMINISTRATOR));
+    }
+
+    #[test]
+    fn emoji_identity() {
+        let thumbs = Emoji {
+            id: None,
+            name: Some("thumbsup".into()),
+        };
+        let custom_a = Emoji {
+            id: Some("5".into()),
+            name: Some("blob".into()),
+        };
+        let custom_b = Emoji {
+            id: Some("5".into()),
+            name: None,
+        };
+        assert!(thumbs.same_as(&thumbs.clone()));
+        assert!(custom_a.same_as(&custom_b));
+        assert!(!thumbs.same_as(&custom_a));
     }
 }

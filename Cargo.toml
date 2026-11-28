@@ -6,7 +6,7 @@ members = ["crates/core", "crates/cli"]
 version = "0.1.0"
 edition = "2021"
 repository = "https://github.com/arctos-afk/wispcord"
-rust-version = "1.80"
+rust-version = "1.82"
 
 [workspace.dependencies]
 wispcord-core = { path = "crates/core" }
@@ -25,7 +25,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "io-std", "io-util"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time", "io-std", "io-util"] }
 tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

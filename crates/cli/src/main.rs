@@ -4,20 +4,28 @@ use qrcode::QrCode;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use wispcord_core::auth::remote::{self, RemoteAuthEvent};
 use wispcord_core::auth::storage;
-use wispcord_core::gateway::{self, Event};
-use wispcord_core::http::Http;
-use wispcord_core::model::{Channel, Guild, Message, Ready, User};
+use wispcord_core::gateway::{self, Event, GatewayHandle};
+use wispcord_core::http::{Http, MessagesAnchor};
+use wispcord_core::model::{ChannelKind, Id, Message, User};
+use wispcord_core::store::Store;
 use wispcord_core::{Error, Token};
 
 const HELP: &str = "\
 commands:
   /servers           list servers
-  /channels <n>      list text channels in server n
+  /channels <n>      list channels in server n
   /dms               list direct messages
   /open <n>          open channel n from the last list and show recent messages
+  /more              load older messages in the open channel
+  /reconnect         drop the connection and resume it (for testing)
   /help              show this
   /quit              exit
 anything else is sent as a message to the open channel";
+
+/// Messages fetched when opening a channel or scrolling back.
+const PAGE_SIZE: u8 = 50;
+/// Messages printed when opening a channel.
+const SHOWN_ON_OPEN: usize = 25;
 
 struct Options {
     use_token: bool,
@@ -54,24 +62,14 @@ impl Options {
     }
 }
 
-#[derive(Default)]
-struct State {
-    guilds: Vec<Guild>,
-    dms: Vec<Channel>,
-    listed: Vec<Channel>,
-    open: Option<Channel>,
-}
-
-impl State {
-    fn channel_name(&self, channel_id: &str) -> String {
-        self.guilds
-            .iter()
-            .flat_map(|g| &g.channels)
-            .chain(&self.dms)
-            .find(|c| c.id == channel_id)
-            .map(|c| c.label())
-            .unwrap_or_else(|| channel_id.to_owned())
-    }
+struct App {
+    store: Store,
+    http: Http,
+    gateway: GatewayHandle,
+    /// Channel ids from the last numbered list.
+    listed: Vec<Id>,
+    open: Option<Id>,
+    seen_ready: bool,
 }
 
 #[tokio::main]
@@ -96,21 +94,26 @@ async fn main() -> Result<()> {
     println!("Logged in as {} ({})", me.display_name(), me.username);
     println!("Connecting to the gateway...");
 
-    let mut events = gateway::spawn(token);
+    let (gateway, mut events) = gateway::spawn(token);
+    let mut app = App {
+        store: Store::new(),
+        http,
+        gateway,
+        listed: Vec::new(),
+        open: None,
+        seen_ready: false,
+    };
     let mut stdin = BufReader::new(tokio::io::stdin()).lines();
-    let mut state = State::default();
 
     loop {
         tokio::select! {
             event = events.recv() => match event {
-                Some(Event::Ready(ready)) => on_ready(&mut state, *ready),
-                Some(Event::MessageCreate(message)) => on_message(&state, &message),
-                Some(Event::Closed(err)) => bail!("gateway disconnected: {err}"),
+                Some(event) => on_event(&mut app, event)?,
                 None => break,
             },
             line = stdin.next_line() => {
                 let Some(line) = line? else { break };
-                if !handle_input(&mut state, &http, line.trim()).await? {
+                if !handle_input(&mut app, line.trim()).await? {
                     break;
                 }
             }
@@ -200,70 +203,133 @@ fn render_qr(url: &str, light_terminal: bool) -> String {
         .build()
 }
 
-fn on_ready(state: &mut State, ready: Ready) {
-    state.guilds = ready.guilds;
-    state.dms = ready.private_channels;
-    println!(
-        "Ready: {} servers, {} DMs. Type /help for commands.",
-        state.guilds.len(),
-        state.dms.len()
-    );
-    print_servers(state);
-}
+fn on_event(app: &mut App, event: Event) -> Result<()> {
+    let is_open = |channel_id: &str| app.open.as_deref() == Some(channel_id);
 
-fn on_message(state: &State, message: &Message) {
-    match &state.open {
-        Some(open) if open.id == message.channel_id => print_message(message),
-        _ if message.guild_id.is_none() => println!(
-            "(new DM from {} in {})",
-            message.author.display_name(),
-            state.channel_name(&message.channel_id)
+    // Grab what we need about a deleted message before the store forgets it.
+    let deleted_author = match &event {
+        Event::MessageDelete(delete) if is_open(&delete.channel_id) => Some(
+            app.store
+                .messages(&delete.channel_id)
+                .find(|m| m.id == delete.id)
+                .map(|m| m.author.display_name().to_owned()),
         ),
+        _ => None,
+    };
+
+    app.store.apply(&event);
+
+    match event {
+        Event::Ready(_) => {
+            if app.seen_ready {
+                println!("Reconnected with a new session.");
+            } else {
+                println!(
+                    "Ready: {} servers, {} DMs. Type /help for commands.",
+                    app.store.guilds().count(),
+                    app.store.dms().len()
+                );
+                print_servers(&app.store);
+            }
+            app.seen_ready = true;
+            if app
+                .open
+                .as_deref()
+                .is_some_and(|id| app.store.channel(id).is_none())
+            {
+                println!("The open channel is gone.");
+                app.open = None;
+            }
+        }
+        Event::Resumed => println!("Reconnected."),
+        Event::Reconnecting {
+            attempt,
+            delay,
+            reason,
+        } => println!(
+            "Connection lost ({reason}). Reconnecting in {:.1}s (attempt {attempt})...",
+            delay.as_secs_f64()
+        ),
+        Event::MessageCreate(message) => {
+            if is_open(&message.channel_id) {
+                print_message(&message);
+            } else if message.guild_id.is_none() {
+                let channel = app
+                    .store
+                    .channel(&message.channel_id)
+                    .map(|c| c.label())
+                    .unwrap_or_else(|| message.channel_id.clone());
+                println!(
+                    "(new DM from {} in {channel})",
+                    message.author.display_name()
+                );
+            }
+        }
+        Event::MessageUpdate(update) if is_open(&update.channel_id) && update.content.is_some() => {
+            if let Some(message) = app
+                .store
+                .messages(&update.channel_id)
+                .find(|m| m.id == update.id)
+            {
+                println!(
+                    "(edited) {}: {}",
+                    message.author.display_name(),
+                    message.content
+                );
+            }
+        }
+        Event::MessageDelete(_) => {
+            if let Some(author) = deleted_author {
+                match author {
+                    Some(author) => println!("(a message from {author} was deleted)"),
+                    None => println!("(a message was deleted)"),
+                }
+            }
+        }
+        Event::Closed(err) => bail!("gateway disconnected: {err}"),
         _ => {}
     }
+    Ok(())
 }
 
 /// Returns `false` when the user wants to quit.
-async fn handle_input(state: &mut State, http: &Http, line: &str) -> Result<bool> {
+async fn handle_input(app: &mut App, line: &str) -> Result<bool> {
     let (command, arg) = line.split_once(' ').unwrap_or((line, ""));
     match command {
         "" => {}
         "/quit" | "/exit" => return Ok(false),
         "/help" => println!("{HELP}"),
-        "/servers" => print_servers(state),
-        "/channels" => match pick(arg, state.guilds.len()) {
-            Some(i) => {
-                let mut channels: Vec<Channel> = state.guilds[i]
-                    .channels
-                    .iter()
-                    .filter(|c| c.kind.is_text())
-                    .cloned()
-                    .collect();
-                channels.sort_by_key(|c| c.position);
-                list_channels(state, channels);
+        "/servers" => print_servers(&app.store),
+        "/channels" => {
+            let guild_id = pick(arg, app.store.guilds().count())
+                .and_then(|i| app.store.guilds().nth(i))
+                .map(|g| g.id.clone());
+            match guild_id {
+                Some(id) => list_guild_channels(app, &id),
+                None => println!("usage: /channels <server number>"),
             }
-            None => println!("usage: /channels <server number>"),
-        },
-        "/dms" => {
-            let dms = state.dms.clone();
-            list_channels(state, dms);
         }
-        "/open" => match pick(arg, state.listed.len()) {
+        "/dms" => list_dms(app),
+        "/open" => match pick(arg, app.listed.len()) {
             Some(i) => {
-                let channel = state.listed[i].clone();
-                println!("--- {} ---", channel.label());
-                match http.messages(&channel.id, 20).await {
-                    Ok(messages) => messages.iter().rev().for_each(print_message),
-                    Err(err) => println!("couldn't load messages: {err}"),
-                }
-                state.open = Some(channel);
+                let id = app.listed[i].clone();
+                open_channel(app, &id).await;
             }
             None => println!("usage: /open <channel number from the last list>"),
         },
+        "/more" => load_older(app).await,
+        "/reconnect" => {
+            if !app.gateway.reconnect() {
+                println!("the gateway isn't running");
+            }
+        }
         _ if line.starts_with('/') => println!("unknown command, try /help"),
-        _ => match &state.open {
-            Some(channel) => {
-                if let Err(err) = http.send_message(&channel.id, line).await {
+        _ => match app.open.clone() {
+            Some(channel_id) if !app.store.can_send(&channel_id) => {
+                println!("you can't send messages in this channel");
+            }
+            Some(channel_id) => {
+                if let Err(err) = app.http.send_message(&channel_id, line).await {
                     println!("send failed: {err}");
                 }
             }
@@ -279,31 +345,191 @@ fn pick(arg: &str, len: usize) -> Option<usize> {
     (1..=len).contains(&n).then(|| n - 1)
 }
 
-fn print_servers(state: &State) {
-    for (i, guild) in state.guilds.iter().enumerate() {
-        println!("{:>3}. {}", i + 1, guild.name());
+fn print_servers(store: &Store) {
+    for (i, guild) in store.guilds().enumerate() {
+        let note = if guild.unavailable {
+            " (unavailable)"
+        } else {
+            ""
+        };
+        println!("{:>3}. {}{note}", i + 1, guild.name);
     }
 }
 
-fn list_channels(state: &mut State, channels: Vec<Channel>) {
+fn list_guild_channels(app: &mut App, guild_id: &str) {
+    let mut listed = Vec::new();
+    let channels = app.store.guild_channels(guild_id);
     for (i, channel) in channels.iter().enumerate() {
-        println!("{:>3}. {}", i + 1, channel.label());
+        match channel.kind {
+            ChannelKind::Category => {
+                // Only show a category if something in it is visible.
+                let has_visible = channels[i + 1..]
+                    .iter()
+                    .take_while(|c| c.kind != ChannelKind::Category)
+                    .any(|c| app.store.can_view(&c.id));
+                if has_visible {
+                    println!("  {}", channel.label().to_uppercase());
+                }
+            }
+            _ if !app.store.can_view(&channel.id) => {}
+            ChannelKind::GuildVoice | ChannelKind::Stage => {
+                listed.push(channel.id.clone());
+                let members = voice_member_names(&app.store, &channel.id);
+                let who = if members.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {}", members.join(", "))
+                };
+                println!("{:>3}. [voice] {}{who}", listed.len(), channel.label());
+            }
+            kind if kind.is_text() => {
+                listed.push(channel.id.clone());
+                let note = if app.store.can_send(&channel.id) {
+                    ""
+                } else {
+                    " (read only)"
+                };
+                println!("{:>3}. #{}{note}", listed.len(), channel.label());
+            }
+            _ => {}
+        }
     }
-    if channels.is_empty() {
-        println!("(nothing here)");
+    if listed.is_empty() {
+        println!("(no channels you can see)");
     }
-    state.listed = channels;
+    app.listed = listed;
+}
+
+fn list_dms(app: &mut App) {
+    let dms: Vec<(Id, String)> = app
+        .store
+        .dms()
+        .iter()
+        .map(|c| (c.id.clone(), c.label()))
+        .collect();
+    for (i, (_, label)) in dms.iter().enumerate() {
+        println!("{:>3}. {label}", i + 1);
+    }
+    if dms.is_empty() {
+        println!("(no DMs)");
+    }
+    app.listed = dms.into_iter().map(|(id, _)| id).collect();
+}
+
+fn voice_member_names(store: &Store, channel_id: &str) -> Vec<String> {
+    store
+        .voice_members(channel_id)
+        .iter()
+        .map(|state| {
+            let user = state
+                .member
+                .as_ref()
+                .and_then(|m| m.user.as_ref())
+                .or_else(|| store.user(&state.user_id));
+            let name = user.map_or_else(|| state.user_id.clone(), |u| u.display_name().to_owned());
+            let muted = if state.self_deaf || state.deaf {
+                " (deafened)"
+            } else if state.self_mute || state.mute {
+                " (muted)"
+            } else {
+                ""
+            };
+            format!("{name}{muted}")
+        })
+        .collect()
+}
+
+async fn open_channel(app: &mut App, channel_id: &str) {
+    let Some(channel) = app.store.channel(channel_id) else {
+        println!("that channel is gone");
+        return;
+    };
+    let label = channel.label();
+    if matches!(channel.kind, ChannelKind::GuildVoice | ChannelKind::Stage) {
+        let members = voice_member_names(&app.store, channel_id);
+        println!("--- [voice] {label} ---");
+        if members.is_empty() {
+            println!("(nobody is here)");
+        } else {
+            println!("in the call: {}", members.join(", "));
+        }
+        println!("(joining voice isn't supported yet)");
+        return;
+    }
+
+    println!("--- {label} ---");
+    match app
+        .http
+        .messages(channel_id, MessagesAnchor::Latest, PAGE_SIZE)
+        .await
+    {
+        Ok(history) => app.store.insert_history(channel_id, history),
+        Err(err) => println!("couldn't load messages: {err}"),
+    }
+    let messages: Vec<&Message> = app.store.messages(channel_id).collect();
+    let skip = messages.len().saturating_sub(SHOWN_ON_OPEN);
+    messages[skip..].iter().for_each(|m| print_message(m));
+    if !app.store.can_send(channel_id) {
+        println!("(you can read this channel but not send messages)");
+    }
+    app.open = Some(channel_id.to_owned());
+}
+
+async fn load_older(app: &mut App) {
+    let Some(channel_id) = app.open.clone() else {
+        println!("no channel open, use /open first");
+        return;
+    };
+    let Some(oldest) = app.store.oldest_message_id(&channel_id).map(str::to_owned) else {
+        println!("(no older messages)");
+        return;
+    };
+    let history = match app
+        .http
+        .messages(&channel_id, MessagesAnchor::Before(&oldest), PAGE_SIZE)
+        .await
+    {
+        Ok(history) => history,
+        Err(err) => {
+            println!("couldn't load messages: {err}");
+            return;
+        }
+    };
+    if history.is_empty() {
+        println!("(no older messages)");
+        return;
+    }
+    println!("--- {} older messages ---", history.len());
+    history.iter().rev().for_each(print_message);
+    println!("--- end of older messages ---");
+    app.store.insert_history(&channel_id, history);
 }
 
 fn print_message(message: &Message) {
     // Timestamps are UTC ISO 8601; HH:MM sits at bytes 11..16.
     let time = message.timestamp.get(11..16).unwrap_or("--:--");
+    let edited = if message.edited_timestamp.is_some() {
+        " (edited)"
+    } else {
+        ""
+    };
     println!(
-        "[{time}] {}: {}",
+        "[{time}] {}: {}{edited}",
         message.author.display_name(),
         message.content
     );
     for attachment in &message.attachments {
         println!("        [{}] {}", attachment.filename, attachment.url);
+    }
+    if !message.reactions.is_empty() {
+        let reactions: Vec<String> = message
+            .reactions
+            .iter()
+            .map(|r| {
+                let mine = if r.me { "*" } else { "" };
+                format!("{} {}{mine}", r.emoji.label(), r.count)
+            })
+            .collect();
+        println!("        reactions: {}", reactions.join(", "));
     }
 }

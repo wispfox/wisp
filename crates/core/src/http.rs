@@ -1,6 +1,6 @@
 //! Discord REST API client.
 
-use std::time::Duration;
+use std::sync::Arc;
 
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION};
 use reqwest::{Method, StatusCode};
@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::model::{Message, User};
+use crate::ratelimit::{seconds, RateLimiter, Route};
 use crate::{Error, Result, Token};
 
 pub const API_BASE: &str = "https://discord.com/api/v9";
@@ -17,12 +18,24 @@ pub const API_BASE: &str = "https://discord.com/api/v9";
 pub const USER_AGENT: &str = concat!("Wispcord/", env!("CARGO_PKG_VERSION"));
 
 const MAX_RATE_LIMIT_RETRIES: u32 = 3;
-const MAX_RATE_LIMIT_WAIT: f64 = 60.0;
 
-/// An authenticated REST client. Cheap to clone.
+/// Which messages to fetch, relative to a message id.
+#[derive(Debug, Clone, Copy)]
+pub enum MessagesAnchor<'a> {
+    Latest,
+    /// Older than this message. Used for scrolling back.
+    Before(&'a str),
+    /// Newer than this message.
+    After(&'a str),
+    /// Centered on this message.
+    Around(&'a str),
+}
+
+/// An authenticated REST client. Cheap to clone; clones share rate limits.
 #[derive(Clone)]
 pub struct Http {
     client: reqwest::Client,
+    limiter: Arc<RateLimiter>,
 }
 
 impl Http {
@@ -36,17 +49,31 @@ impl Http {
             .default_headers(headers)
             .user_agent(USER_AGENT)
             .build()?;
-        Ok(Self { client })
+        Ok(Self {
+            client,
+            limiter: Arc::default(),
+        })
     }
 
     pub async fn current_user(&self) -> Result<User> {
         self.request(Method::GET, "/users/@me", None).await
     }
 
-    /// Fetches up to `limit` (max 100) of the most recent messages, newest first.
-    pub async fn messages(&self, channel_id: &str, limit: u8) -> Result<Vec<Message>> {
+    /// Fetches up to `limit` (max 100) messages, newest first.
+    pub async fn messages(
+        &self,
+        channel_id: &str,
+        anchor: MessagesAnchor<'_>,
+        limit: u8,
+    ) -> Result<Vec<Message>> {
         let limit = limit.clamp(1, 100);
-        let path = format!("/channels/{channel_id}/messages?limit={limit}");
+        let mut path = format!("/channels/{channel_id}/messages?limit={limit}");
+        match anchor {
+            MessagesAnchor::Latest => {}
+            MessagesAnchor::Before(id) => path.push_str(&format!("&before={id}")),
+            MessagesAnchor::After(id) => path.push_str(&format!("&after={id}")),
+            MessagesAnchor::Around(id) => path.push_str(&format!("&around={id}")),
+        }
         self.request(Method::GET, &path, None).await
     }
 
@@ -65,28 +92,37 @@ impl Http {
         #[derive(Deserialize)]
         struct RateLimited {
             retry_after: f64,
+            #[serde(default)]
+            global: bool,
         }
 
         let url = format!("{API_BASE}{path}");
+        let route = Route::new(&method, path);
         let mut retries = 0;
         loop {
+            self.limiter.acquire(&route).await;
             let mut request = self.client.request(method.clone(), &url);
             if let Some(body) = body {
                 request = request.json(body);
             }
             let response = request.send().await?;
+            self.limiter.update(&route, response.headers());
             let status = response.status();
 
             if status == StatusCode::TOO_MANY_REQUESTS && retries < MAX_RATE_LIMIT_RETRIES {
                 retries += 1;
-                let wait = response
+                let global_header = response
+                    .headers()
+                    .get("x-ratelimit-global")
+                    .is_some_and(|v| v.as_bytes() == b"true");
+                let (wait, global_body) = response
                     .json::<RateLimited>()
                     .await
-                    .map(|r| r.retry_after)
-                    .unwrap_or(1.0)
-                    .clamp(0.0, MAX_RATE_LIMIT_WAIT);
-                tracing::warn!(path, wait, "rate limited");
-                tokio::time::sleep(Duration::from_secs_f64(wait)).await;
+                    .map(|r| (r.retry_after, r.global))
+                    .unwrap_or((1.0, false));
+                let global = global_header || global_body;
+                tracing::warn!(path, wait, global, "rate limited");
+                self.limiter.limited(&route, seconds(wait), global);
                 continue;
             }
             if status == StatusCode::UNAUTHORIZED {
