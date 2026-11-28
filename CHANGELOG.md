@@ -6,6 +6,11 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `wispcord-app`: message times use `jiff` instead of `chrono`, which is no longer maintained
+- CI runs `cargo audit` directly instead of through `rustsec/audit-check`, which needed permission to create checks and still ran on Node 20
+
 ## [0.3.0] - 2026-11-28
 
 ### Security

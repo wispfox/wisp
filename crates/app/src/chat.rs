@@ -4,7 +4,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Local};
 use iced::font::Weight;
 use iced::task::{self, Task};
 use iced::widget::operation::RelativeOffset;
@@ -15,6 +14,8 @@ use iced::widget::{
     tooltip, Column, Id, Space,
 };
 use iced::{Center, Element, Fill, Font, Subscription};
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, Zoned};
 use wispcord_core::gateway::{Event, GatewayHandle};
 use wispcord_core::http::Http;
 use wispcord_core::model::{Channel, ChannelKind, Id as DiscordId, Message as ChatMessage, User};
@@ -36,7 +37,7 @@ const TYPING_TIMEOUT: Duration = Duration::from_secs(10);
 /// Discord's own client re-sends typing at most this often.
 const TYPING_RESEND: Duration = Duration::from_secs(8);
 /// Messages from the same author closer together than this are grouped.
-const GROUP_WINDOW: chrono::Duration = chrono::Duration::minutes(7);
+const GROUP_WINDOW_SECS: i64 = 7 * 60;
 const MAX_MESSAGE_CHARS: usize = 2000;
 
 const MESSAGES: &str = "messages";
@@ -855,11 +856,7 @@ fn message_view<'a>(
     let c = tokens.colors;
     let sent = parse_time(&message.timestamp);
     let grouped = previous.is_some_and(|p| {
-        p.author.id == message.author.id
-            && match (parse_time(&p.timestamp), sent) {
-                (Some(a), Some(b)) => b - a < GROUP_WINDOW,
-                _ => false,
-            }
+        p.author.id == message.author.id && close_in_time(&p.timestamp, &message.timestamp)
     });
 
     let mut col = Column::new().spacing(2);
@@ -943,17 +940,24 @@ fn reconnect_text(reason: &str, delay: Duration) -> String {
     format!("{}, retrying in {}s", clean(reason), delay.as_secs().max(1))
 }
 
-fn parse_time(timestamp: &str) -> Option<DateTime<Local>> {
-    DateTime::parse_from_rfc3339(timestamp)
-        .ok()
-        .map(|t| t.with_timezone(&Local))
+fn parse_time(timestamp: &str) -> Option<Zoned> {
+    let timestamp: Timestamp = timestamp.parse().ok()?;
+    Some(timestamp.to_zoned(TimeZone::system()))
 }
 
-fn format_time(time: DateTime<Local>) -> String {
-    if time.date_naive() == Local::now().date_naive() {
-        format!("Today at {}", time.format("%H:%M"))
+/// Whether two messages were sent close enough together to be grouped.
+fn close_in_time(earlier: &str, later: &str) -> bool {
+    match (earlier.parse::<Timestamp>(), later.parse::<Timestamp>()) {
+        (Ok(a), Ok(b)) => b.as_second() - a.as_second() < GROUP_WINDOW_SECS,
+        _ => false,
+    }
+}
+
+fn format_time(time: Zoned) -> String {
+    if time.date() == Zoned::now().date() {
+        format!("Today at {}", time.strftime("%H:%M"))
     } else {
-        time.format("%Y-%m-%d %H:%M").to_string()
+        time.strftime("%Y-%m-%d %H:%M").to_string()
     }
 }
 
@@ -990,6 +994,22 @@ fn typing_text(typists: Option<&Vec<(DiscordId, String, Instant)>>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_discord_timestamps() {
+        // Discord sends microseconds and an explicit offset.
+        assert!(parse_time("2025-01-31T18:04:12.345000+00:00").is_some());
+        assert!(parse_time("2025-01-31T18:04:12+00:00").is_some());
+        assert!(parse_time("not a time").is_none());
+    }
+
+    #[test]
+    fn groups_messages_within_seven_minutes() {
+        let base = "2025-01-31T18:00:00.000000+00:00";
+        assert!(close_in_time(base, "2025-01-31T18:06:59.000000+00:00"));
+        assert!(!close_in_time(base, "2025-01-31T18:07:00.000000+00:00"));
+        assert!(!close_in_time(base, "garbage"));
+    }
 
     #[test]
     fn initials_from_words() {
