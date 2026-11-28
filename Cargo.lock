@@ -5380,7 +5380,7 @@ dependencies = [
 
 [[package]]
 name = "wispcord-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "directories",
@@ -5397,7 +5397,7 @@ dependencies = [
 
 [[package]]
 name = "wispcord-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "qrcode 0.14.1",
@@ -5410,7 +5410,7 @@ dependencies = [
 
 [[package]]
 name = "wispcord-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",

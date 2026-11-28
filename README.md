@@ -10,13 +10,13 @@ No Electron, no web view.
 
 ## Status
 
-Version 0.2.0: a terminal client that logs in, lists your servers, channels
-and DMs (respecting permissions), shows messages live with edits, deletions
-and reactions, loads older history, and reconnects by itself.
+Version 0.3.0 has the first GUI: QR and token login, servers, channels and
+DMs (respecting permissions), reading and sending messages with edits,
+deletions and reactions, scrolling back through history, typing indicators,
+and reconnecting by itself. The terminal client does the same in a terminal.
 
-The first GUI is in progress for 0.3.0 (see [PLAN.md](PLAN.md)): QR and token
-login, servers, channels, DMs, reading and sending messages, and typing
-indicators.
+Next up is 0.4.0: markdown, mentions, emoji, images and embeds (see
+[PLAN.md](PLAN.md)).
 
 ## Building
 

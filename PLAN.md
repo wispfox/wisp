@@ -219,7 +219,6 @@ return to the login screen.
 - [x] All styling from theme tokens (default "Discord Dark" theme)
 - [x] Login screen: QR code (with phone-confirm preview) + "use token instead" option
 - [x] Keyring storage, auto-login, log out, handling for expired/revoked tokens (the CLI already does this)
-- [ ] Show Discord's captcha in a web view when login asks for one, for the user to solve
 - [x] Message list with scroll-back (virtualized)
 - [x] Message input, send, typing indicator
 - [x] DMs view
@@ -235,6 +234,7 @@ return to the login screen.
 - [ ] Upload files
 
 ### 0.5.0: Polish
+- [ ] Show Discord's captcha in a web view when login asks for one, for the user to solve (moved from 0.3.0: it needs an embedded web view, WebView2 on Windows and WebKitGTK on Linux)
 - [ ] Unread indicators + mentions badge (read states)
 - [ ] Notifications (Windows toast + freedesktop on Linux)
 - [ ] Packaging: Windows installer/portable exe, Linux AppImage (+ Flatpak/AUR later)
@@ -290,7 +290,7 @@ client's traffic and existing projects.
 - What is "yapfast"? (couldn't find it; get a link/screenshot to use as a style reference)
 - How closely to mimic the official client's identify properties and headers
 - Why does pasting a token force a global logout? Does a QR-issued token avoid it?
-- Does the remote-auth ticket exchange sometimes require a captcha? If so, we need a fallback
+- Answered: the remote-auth ticket exchange does ask for a captcha after several logins in a row (see docs/protocol-notes.md). Showing it is planned for 0.5.0.
 - How much of the undocumented user-only API we actually need for MVP
 - Push-to-talk on Wayland: is the GlobalShortcuts portal good enough on your desktop, or is voice activity the default there?
 - Is there a Rust DAVE implementation mature enough to use, or do we bind libdave?

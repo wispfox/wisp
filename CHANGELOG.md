@@ -6,8 +6,12 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 ### Security
 
+- `wispcord-app`: text from Discord shown in the GUI goes through the same cleaning, including the close reason in the connection status
+- `wispcord-app`: the token typed into the login screen is redacted in debug output
 - `wispcord-cli`: strip control characters and bidi overrides from everything it prints, so messages and names can't inject terminal escape sequences
 - `wispcord-core`: only resume the gateway over `wss://` URLs, since the token is sent right after connecting
 
@@ -15,6 +19,7 @@ All notable changes are listed here. The format follows
 
 - `wispcord-core`: rate limits longer than 60 seconds return an error instead of silently blocking
 - `wispcord-core`: API error messages are capped at 300 characters
+- `wispcord-app`: theme sizes that are `nan`, `inf` or out of range are rejected instead of breaking the layout
 
 ### Added
 
@@ -63,6 +68,7 @@ All notable changes are listed here. The format follows
 - `wispcord-core`: send the full set of client properties on identify
 - CI on Windows and Linux
 
-[Unreleased]: https://github.com/arctos-afk/wispcord/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/arctos-afk/wispcord/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/arctos-afk/wispcord/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/arctos-afk/wispcord/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/arctos-afk/wispcord/releases/tag/v0.1.0
