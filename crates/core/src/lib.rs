@@ -8,6 +8,7 @@ pub mod auth;
 pub mod error;
 pub mod gateway;
 pub mod http;
+mod inflate;
 pub mod model;
 pub mod permissions;
 mod ratelimit;

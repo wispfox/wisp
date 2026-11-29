@@ -24,6 +24,8 @@ Planned: `wispcord-voice`, `wispcord-media` and `wispcord-plugin` (see
   `X-RateLimit-*` headers, plus the global limit. Requests wait when their
   bucket is empty instead of hitting a 429. On a 429 we record the limit and
   retry, up to 3 times.
+- `inflate` (private): decompresses the gateway's `zlib-stream` transport
+  compression, with a 256 MB limit per payload.
 - `gateway`: `gateway::spawn(token)` starts a background task and returns a
   `GatewayHandle` (for sending commands like voice state updates) and an
   `mpsc::Receiver<Event>`. It reconnects by itself, see below. Dropping the

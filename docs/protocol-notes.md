@@ -6,8 +6,17 @@ Mark anything not yet confirmed against the real service as **unverified**.
 
 ## Gateway
 
-- URL: `wss://gateway.discord.gg/?v=9&encoding=json`. The official client uses
-  API v9, so we do too.
+- URL: `wss://gateway.discord.gg/?v=9&encoding=json&compress=zlib-stream`. The
+  official client uses API v9, so we do too.
+- **Transport compression is needed.** Observed 2026-11-29: an account's
+  READY was 19.5 MB of JSON in a single WebSocket frame, over tungstenite's
+  16 MB frame limit, so the connection failed and retried forever. With
+  `compress=zlib-stream` the whole connection is one zlib stream: payloads
+  arrive as binary frames, the last frame of each payload ends with
+  `00 00 ff ff`, and one decompression context has to be kept for the whole
+  connection (a resumed connection starts a new one). The hello is
+  compressed too. Verified on 2026-11-29: a full login with the 19.5 MB
+  READY account works, as do the hello and the close after a bad token.
 - User accounts identify without `intents`. We send `capabilities: 0`,
   `compress: false` and a `properties` object.
 - Per docs.discord.food, official clients always send these `properties`:

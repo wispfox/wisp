@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `wispcord-core`: accounts with a lot of servers couldn't connect, because READY (about 20 MB) was bigger than one WebSocket frame may be. The gateway now uses `zlib-stream` compression like the official client, which also cuts the data sent on every login and reconnect (#1)
+
 ### Changed
 
 - `wispcord-app`: message times use `jiff` instead of `chrono`, which is no longer maintained

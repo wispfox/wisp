@@ -25,6 +25,7 @@ use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use crate::http::USER_AGENT;
+use crate::inflate::Inflater;
 use crate::model::{
     Channel, Guild, GuildDelete, Id, MemberUpdate, Message, MessageDelete, MessageUpdate,
     ReactionChange, Ready, RoleChange, RoleDelete, TypingStart, VoiceState,
@@ -32,7 +33,9 @@ use crate::model::{
 use crate::{Error, Result, Token};
 
 const GATEWAY_URL: &str = "wss://gateway.discord.gg";
-const GATEWAY_QUERY: &str = "/?v=9&encoding=json";
+/// zlib-stream compression, like the official client. A large account's READY
+/// is around 20 MB of JSON, more than tungstenite accepts in one frame.
+const GATEWAY_QUERY: &str = "/?v=9&encoding=json&compress=zlib-stream";
 const READY_WARN_AFTER: Duration = Duration::from_secs(20);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 
@@ -250,8 +253,10 @@ async fn connect(
         .insert(USER_AGENT_HEADER, HeaderValue::from_static(USER_AGENT));
     let (socket, _) = tokio_tungstenite::connect_async(request).await?;
     let (mut sink, mut stream) = socket.split();
+    // One zlib context for the whole connection, as Discord's stream needs.
+    let mut inflater = Inflater::new();
 
-    let interval_ms = match read_hello(&mut stream).await? {
+    let interval_ms = match read_hello(&mut stream, &mut inflater).await? {
         Ok(interval) => interval,
         Err(outcome) => return Ok(outcome),
     };
@@ -323,10 +328,10 @@ async fn connect(
         let text = match frame {
             Some(Ok(WsMessage::Text(text))) => text,
             Some(Ok(WsMessage::Close(close))) => return Ok(classify_close(close)),
-            Some(Ok(WsMessage::Binary(data))) => {
-                tracing::warn!(len = data.len(), "unexpected binary frame");
-                continue;
-            }
+            Some(Ok(WsMessage::Binary(data))) => match inflater.feed(&data)? {
+                Some(text) => text,
+                None => continue,
+            },
             Some(Ok(_)) => continue,
             Some(Err(err)) => return Err(err.into()),
             None => return Ok(retry("connection closed", true)),
@@ -397,10 +402,17 @@ async fn connect(
 
 /// Waits for hello and returns the heartbeat interval in milliseconds, or how
 /// to proceed if the connection closed first.
-async fn read_hello(stream: &mut Stream) -> Result<std::result::Result<u64, Outcome>> {
+async fn read_hello(
+    stream: &mut Stream,
+    inflater: &mut Inflater,
+) -> Result<std::result::Result<u64, Outcome>> {
     loop {
         let payload: Payload = match stream.next().await {
             Some(Ok(WsMessage::Text(text))) => serde_json::from_str(&text)?,
+            Some(Ok(WsMessage::Binary(data))) => match inflater.feed(&data)? {
+                Some(text) => serde_json::from_str(&text)?,
+                None => continue,
+            },
             Some(Ok(WsMessage::Close(close))) => return Ok(Err(classify_close(close))),
             Some(Ok(_)) => continue,
             Some(Err(err)) => return Err(err.into()),
