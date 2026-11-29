@@ -17,6 +17,10 @@ const SYNC_FLUSH: [u8; 4] = [0x00, 0x00, 0xff, 0xff];
 /// hostile stream from using unbounded memory.
 const MAX_PAYLOAD: usize = 256 * 1024 * 1024;
 
+/// Upper bound for the first allocation. Compressed input can be up to
+/// `MAX_PAYLOAD`, and reserving a multiple of that up front would be about 1 GB.
+const MAX_INITIAL_CAPACITY: usize = 16 * 1024 * 1024;
+
 pub(crate) struct Inflater {
     zlib: Decompress,
     pending: Vec<u8>,
@@ -48,7 +52,7 @@ impl Inflater {
     }
 
     fn inflate(&mut self, input: &[u8]) -> Result<Vec<u8>> {
-        let mut output = Vec::with_capacity(input.len() * 4);
+        let mut output = Vec::with_capacity(initial_capacity(input.len()));
         let mut offset = 0;
         loop {
             if output.capacity() - output.len() < 32 * 1024 {
@@ -76,6 +80,11 @@ impl Inflater {
             }
         }
     }
+}
+
+/// JSON usually inflates to about four times its compressed size.
+fn initial_capacity(compressed: usize) -> usize {
+    compressed.saturating_mul(4).min(MAX_INITIAL_CAPACITY)
 }
 
 #[cfg(test)]
@@ -142,6 +151,13 @@ mod tests {
         let (a, b) = compressed.split_at(compressed.len() / 2);
         assert_eq!(inflater.feed(a).unwrap(), None);
         assert_eq!(inflater.feed(b).unwrap().as_deref(), Some(big.as_str()));
+    }
+
+    #[test]
+    fn first_allocation_is_bounded() {
+        assert_eq!(initial_capacity(1000), 4000);
+        assert_eq!(initial_capacity(MAX_PAYLOAD), MAX_INITIAL_CAPACITY);
+        assert_eq!(initial_capacity(usize::MAX), MAX_INITIAL_CAPACITY);
     }
 
     #[test]

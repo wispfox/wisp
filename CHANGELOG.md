@@ -9,6 +9,7 @@ All notable changes are listed here. The format follows
 ### Fixed
 
 - `wispcord-core`: accounts with a lot of servers couldn't connect, because READY (about 20 MB) was bigger than one WebSocket frame may be. The gateway now uses `zlib-stream` compression like the official client, which also cuts the data sent on every login and reconnect (#1)
+- `wispcord-core`: the new gateway decompression could try to allocate about 1 GB up front on a broken stream; the first allocation is now capped at 16 MB (#2)
 
 ### Changed
 
