@@ -19,6 +19,7 @@ All notable changes are listed here. The format follows
 - `wisp-core`, `wisp-app`, `wisp-cli`: captchas during QR login. When Discord asks for one, it's served on a one-off local page that opens in your browser (the CLI prints the link), and the login continues once you solve it
 - `wisp-core`: `cdn` module with avatar, server icon, emoji and attachment preview URLs, and a downloader that only talks to Discord's media hosts, never sends the token and caps each image at 8 MB
 - `wisp-app`: avatars next to messages, server icons in the server list, image attachments as previews (click to open the full file), other attachments as buttons with their size, and custom emoji images in reactions and emoji-only messages. Messages that are only emoji (custom or normal, up to 27) show them big, like Discord
+- `wisp-core`, `wisp-app`, `wisp-cli`: `:shortcodes:` like `:sob:` turn into emoji when sending, and `:name:` turns into a server's custom emoji when Discord would let you use it (current server only without Nitro, no animated ones; any server with Nitro). Code, links and `\:escaped:` text are left alone
 - Theme tokens `colors.link`, `colors.mention` and `colors.mention_background` (optional, so existing theme files still work)
 
 ## [0.3.1] - 2026-11-29

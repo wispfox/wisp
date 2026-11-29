@@ -126,6 +126,26 @@ gives up.
 - The token from QR login keeps working across runs when saved and reused
   (verified 2026-11-28).
 
+## Emoji
+
+- Shortcodes like `:sob:` are a client feature: the official client replaces
+  them before sending, and the API only ever sees the emoji itself or
+  `<:name:id>` / `<a:name:id>` for custom emoji. We do the same
+  (`emoji::expand_shortcodes`), skipping code, links and existing markup.
+- Discord's shortcode names mostly match GitHub's (the `emojis` crate). Known
+  differences are mapped in `emoji::DISCORD_NAMES` (`slight_smile`,
+  `upside_down`, `hugging`, ...). Common names verified on 2026-11-29; the
+  list is from memory and not complete, so add to it when a name doesn't
+  work.
+- READY guilds include `emojis` (`id`, `name`, `animated`, `available`,
+  `roles`); `GUILD_EMOJIS_UPDATE` sends the full new list. The current user
+  has `premium_type` (0 or missing: no Nitro, 1 Classic, 2 Nitro, 3 Basic).
+- Who may use what, as the official client enforces it: without Nitro only
+  the current server's emoji and none of its animated ones; with any Nitro
+  tier, any server's emoji anywhere. `available: false` emoji and ones
+  limited to roles the user lacks can't be used at all. Sending a server's
+  own emoji verified on 2026-11-29.
+
 ## CDN
 
 - Avatars: `cdn.discordapp.com/avatars/<user id>/<hash>.png?size=<n>`. Hashes

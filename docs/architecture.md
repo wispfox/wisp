@@ -25,6 +25,8 @@ Planned: `wisp-voice`, `wisp-media` and `wisp-plugin` (see
   `X-RateLimit-*` headers, plus the global limit. Requests wait when their
   bucket is empty instead of hitting a 429. On a 429 we record the limit and
   retry, up to 3 times.
+- `emoji`: telling Unicode emoji apart from text (for emoji-only messages)
+  and turning `:shortcodes:` into emoji before sending.
 - `cdn`: URLs for avatars, server icons, custom emoji and attachment previews,
   and `Cdn`, which downloads them. It only fetches `https` URLs on
   `cdn.discordapp.com` and `media.discordapp.net`, doesn't follow redirects,
