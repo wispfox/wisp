@@ -1,11 +1,11 @@
-# Wispcord
+# Wisp
 
 A lightweight native Discord client written in Rust, for Windows and Linux.
-No Electron, no web view.
+No Electron, no web view. Called Wispcord up to version 0.3.1.
 
-> **Important:** Third-party clients, including Wispcord, are against Discord's
+> **Important:** Third-party clients, including Wisp, are against Discord's
 > Terms of Service. Even though discord rarely bans anyone for using one, the accounts that
-> get banned are almost always running stuff like automation or spamming. Wispcord however
+> get banned are almost always running stuff like automation or spamming. Wisp however
 > only does what the first-party discord client does, which means you *should* be safe.
 
 ## Status
@@ -30,7 +30,7 @@ cargo build --release
 ## Running the GUI
 
 ```sh
-cargo run -p wispcord-app --release
+cargo run -p wisp-app --release
 ```
 
 It uses the same saved login as the terminal client. If there's none, it shows
@@ -40,7 +40,7 @@ change colours and sizes, see [docs/themes.md](docs/themes.md).
 ## Running the terminal client
 
 ```sh
-cargo run -p wispcord-cli
+cargo run -p wisp-cli
 ```
 
 By default it shows a QR code. Scan it with the Discord mobile app
@@ -70,7 +70,7 @@ Commands once connected:
 
 Anything else is sent to the open channel.
 
-Set `WISPCORD_LOG=debug` (or `trace`) to see protocol logs on stderr. Logs
+Set `WISP_LOG=debug` (or `trace`) to see protocol logs on stderr. Logs
 never contain your token.
 
 ## Docs

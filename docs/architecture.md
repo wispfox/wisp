@@ -4,14 +4,14 @@
 
 | Crate | Path | Purpose |
 |---|---|---|
-| `wispcord-core` | `crates/core` | Discord protocol and state. No UI code. |
-| `wispcord-cli` | `crates/cli` | Terminal frontend used to test `core` |
-| `wispcord-app` | `crates/app` | The iced GUI, binary `wispcord` |
+| `wisp-core` | `crates/core` | Discord protocol and state. No UI code. |
+| `wisp-cli` | `crates/cli` | Terminal frontend used to test `core` |
+| `wisp-app` | `crates/app` | The iced GUI, binary `wisp` |
 
-Planned: `wispcord-voice`, `wispcord-media` and `wispcord-plugin` (see
+Planned: `wisp-voice`, `wisp-media` and `wisp-plugin` (see
 [PLAN.md](../PLAN.md)).
 
-## `wispcord-core`
+## `wisp-core`
 
 - `auth`: the `Token` type, QR login (`auth::remote`) and saving the token in
   the OS credential store (`auth::storage`). `auth::captcha` serves Discord's
@@ -75,7 +75,7 @@ loaded by scrolling back can grow a channel up to 5000. Messages are sorted by
 id, which is also creation order, and duplicates from replayed events are
 ignored.
 
-## `wispcord-app`
+## `wisp-app`
 
 An iced application with three screens: starting (checking the saved login),
 login and chat.
@@ -86,7 +86,7 @@ login and chat.
   gateway connection.
 - `tasks.rs`: everything async. Core's errors aren't `Clone`, so results are
   turned into strings before they become UI messages.
-- `rich.rs`: renders `wispcord_core::markdown` blocks as iced rich text,
+- `rich.rs`: renders `wisp_core::markdown` blocks as iced rich text,
   resolving mentions through the store. Clicking a masked link shows its real
   target before opening it, and only `http`/`https` URLs are handed to the OS.
   Parsed markdown is cached per message id (and content) so typing doesn't
@@ -104,7 +104,7 @@ from Discord once everything cached is shown. It is anchored to the bottom,
 so loading older messages doesn't move what you're looking at. Note that
 iced then reports the scroll offset from the bottom.
 
-All text from Discord goes through `wispcord_core::text::clean` before it is
+All text from Discord goes through `wisp_core::text::clean` before it is
 shown, which removes control characters and bidi overrides.
 
 ## TLS

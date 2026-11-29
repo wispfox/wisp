@@ -6,12 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The project is now called **Wisp** instead of Wispcord. The binaries are `wisp` and `wisp-cli`, the crates are `wisp-core`, `wisp-app` and `wisp-cli` (not published to crates.io), the log variable is `WISP_LOG`, and the repository moved to `arctos-afk/wisp` (the old URL redirects)
+- A login saved by Wispcord is moved to the new keyring entry the first time it's loaded, and the old config folder (with `theme.toml`) is moved to the new location on startup, so nothing has to be set up again
+
 ### Added
 
-- `wispcord-core`: `markdown` module that parses Discord's markdown: bold, italic, underline, strikethrough, spoilers, inline code and code blocks, quotes, headings, subtext, lists, links, mentions, custom emoji and timestamps
-- `wispcord-app`: messages are rendered as markdown. Mentions show names, `#channel` mentions open the channel, spoilers reveal on click, and timestamps show in local time
-- `wispcord-app`: clicking a masked link shows where it really goes before opening it; only `http` and `https` links open
-- `wispcord-core`, `wispcord-app`, `wispcord-cli`: captchas during QR login. When Discord asks for one, it's served on a one-off local page that opens in your browser (the CLI prints the link), and the login continues once you solve it
+- `wisp-core`: `markdown` module that parses Discord's markdown: bold, italic, underline, strikethrough, spoilers, inline code and code blocks, quotes, headings, subtext, lists, links, mentions, custom emoji and timestamps
+- `wisp-app`: messages are rendered as markdown. Mentions show names, `#channel` mentions open the channel, spoilers reveal on click, and timestamps show in local time
+- `wisp-app`: clicking a masked link shows where it really goes before opening it; only `http` and `https` links open
+- `wisp-core`, `wisp-app`, `wisp-cli`: captchas during QR login. When Discord asks for one, it's served on a one-off local page that opens in your browser (the CLI prints the link), and the login continues once you solve it
 - Theme tokens `colors.link`, `colors.mention` and `colors.mention_background` (optional, so existing theme files still work)
 
 ## [0.3.1] - 2026-11-29
@@ -88,8 +93,8 @@ All notable changes are listed here. The format follows
 - `wispcord-core`: send the full set of client properties on identify
 - CI on Windows and Linux
 
-[Unreleased]: https://github.com/arctos-afk/wispcord/compare/v0.3.1...HEAD
-[0.3.1]: https://github.com/arctos-afk/wispcord/compare/v0.3.0...v0.3.1
-[0.3.0]: https://github.com/arctos-afk/wispcord/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/arctos-afk/wispcord/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/arctos-afk/wispcord/releases/tag/v0.1.0
+[Unreleased]: https://github.com/arctos-afk/wisp/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/arctos-afk/wisp/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/arctos-afk/wisp/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/arctos-afk/wisp/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/arctos-afk/wisp/releases/tag/v0.1.0

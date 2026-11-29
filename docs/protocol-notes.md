@@ -23,7 +23,7 @@ Mark anything not yet confirmed against the real service as **unverified**.
   `os` (`Windows`, `Linux`, `Mac OS X`), `browser`, `browser_user_agent` (should
   match the User-Agent header), `browser_version`, `client_build_number`,
   `release_channel`, `system_locale`, `client_app_state`. We send all of them
-  truthfully (`browser: "Wispcord"`, our own version and user agent) except
+  truthfully (`browser: "Wisp"`, our own version and user agent) except
   `client_build_number`, since the only valid values are Discord's own builds.
 - **Observed 2026-11-28:** with only `os` (lowercase), `browser` and `device`
   in `properties`, a valid token got hello but no READY and no close (silence
@@ -100,7 +100,7 @@ What we implement, based on how Discord's API is commonly known to behave:
   `captcha_key` (e.g. `["captcha-required"]`), `captcha_sitekey`,
   `captcha_service` (`hcaptcha`), and sometimes `captcha_rqdata`,
   `captcha_rqtoken` and `captcha_session_id`. **Unverified**: the body we saw
-  mentioned a captcha, but we didn't log its fields. `wispcord_core=debug`
+  mentioned a captcha, but we didn't log its fields. `wisp_core=debug`
   now logs the parsed challenge (it holds no account secrets).
 - The client shows hCaptcha with the site key, passing `rqdata` through
   `hcaptcha.setData` when present.

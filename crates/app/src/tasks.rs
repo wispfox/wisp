@@ -7,12 +7,12 @@ use std::sync::Arc;
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::SinkExt;
 use iced::task::{self, Task};
-use wispcord_core::auth::captcha::{Challenge, Page};
-use wispcord_core::auth::{remote, storage};
-use wispcord_core::gateway;
-use wispcord_core::http::{Http, MessagesAnchor};
-use wispcord_core::model::{Id, User};
-use wispcord_core::{Error, Token};
+use wisp_core::auth::captcha::{Challenge, Page};
+use wisp_core::auth::{remote, storage};
+use wisp_core::gateway;
+use wisp_core::http::{Http, MessagesAnchor};
+use wisp_core::model::{Id, User};
+use wisp_core::{Error, Token};
 
 use crate::app::Message;
 use crate::{chat, login};
@@ -29,8 +29,8 @@ pub struct Session {
 /// The credential store talks to the OS (D-Bus on Linux), so keep it off the
 /// async runtime's worker threads.
 async fn in_background<T: Send + 'static>(
-    f: impl FnOnce() -> wispcord_core::Result<T> + Send + 'static,
-) -> wispcord_core::Result<T> {
+    f: impl FnOnce() -> wisp_core::Result<T> + Send + 'static,
+) -> wisp_core::Result<T> {
     tokio::task::spawn_blocking(f)
         .await
         .unwrap_or_else(|e| Err(Error::Storage(format!("credential store task failed: {e}"))))

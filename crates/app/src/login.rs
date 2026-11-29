@@ -6,9 +6,9 @@ use iced::font::Weight;
 use iced::task::{self, Task};
 use iced::widget::{button, center, column, container, qr_code, text, text_input};
 use iced::{Center, Element, Fill, Font};
-use wispcord_core::auth::remote::{PendingUser, RemoteAuthEvent};
-use wispcord_core::text::clean;
-use wispcord_core::Token;
+use wisp_core::auth::remote::{PendingUser, RemoteAuthEvent};
+use wisp_core::text::clean;
+use wisp_core::Token;
 
 use crate::app::Message;
 use crate::tasks;
@@ -169,7 +169,7 @@ impl Login {
         };
 
         let mut card = column![
-            text("Welcome to Wispcord")
+            text("Welcome to Wisp")
                 .size(24)
                 .font(bold)
                 .color(c.text_strong),

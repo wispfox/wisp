@@ -3,7 +3,8 @@
 //! Every colour and size in the UI comes from [`Tokens`], so a theme file can
 //! restyle the whole app. The format is documented in `docs/themes.md`.
 
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use iced::widget::{button, container, text_input};
 use iced::{Background, Border, Color, Theme};
@@ -201,8 +202,38 @@ impl Tokens {
 }
 
 pub fn user_theme_path() -> Option<PathBuf> {
-    directories::ProjectDirs::from("", "", "wispcord")
-        .map(|dirs| dirs.config_dir().join("theme.toml"))
+    let dirs = directories::ProjectDirs::from("", "", "wisp")?;
+    // The project was called Wispcord up to 0.3.1.
+    if let Some(old) = directories::ProjectDirs::from("", "", "wispcord") {
+        match migrate_config_dir(old.config_dir(), dirs.config_dir()) {
+            Ok(true) => tracing::info!("moved the config folder from its old Wispcord location"),
+            Ok(false) => {}
+            Err(err) => tracing::warn!(%err, "couldn't move the old Wispcord config folder"),
+        }
+    }
+    Some(dirs.config_dir().join("theme.toml"))
+}
+
+/// Moves the old config folder to the new location, once. Does nothing if
+/// the new folder already exists or there's no old one. Returns whether it
+/// moved anything.
+fn migrate_config_dir(old: &Path, new: &Path) -> io::Result<bool> {
+    if new.exists() || !old.is_dir() {
+        return Ok(false);
+    }
+    if let Some(parent) = new.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::rename(old, new)?;
+    // On Windows the config folder sits inside a per-app folder
+    // (`%APPDATA%\wispcord\config`). Remove that one too if it's now empty,
+    // but never touch a parent that isn't ours (like `~/.config`).
+    if let Some(parent) = old.parent() {
+        if parent.file_name().is_some_and(|name| name == "wispcord") {
+            let _ = std::fs::remove_dir(parent);
+        }
+    }
+    Ok(true)
 }
 
 pub fn panel(background: Color, text: Color) -> impl Fn(&Theme) -> container::Style {
@@ -380,6 +411,57 @@ mod tests {
             .join("\n");
         let tokens = Tokens::parse(&old).expect("format 1 themes from 0.3.0 must keep working");
         assert_eq!(tokens.colors.link, Tokens::builtin().colors.link);
+    }
+
+    fn scratch_dir(name: &str) -> PathBuf {
+        let unique = format!(
+            "wisp-test-{name}-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+        )
+        .replace([':', ' ', '{', '}', ',', '.'], "_");
+        let dir = std::env::temp_dir().join(unique);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn moves_the_old_config_folder_once() {
+        let base = scratch_dir("migrate");
+        let old = base.join("wispcord").join("config");
+        let new = base.join("wisp").join("config");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("theme.toml"), "kept").unwrap();
+
+        assert!(migrate_config_dir(&old, &new).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(new.join("theme.toml")).unwrap(),
+            "kept"
+        );
+        assert!(!old.exists());
+        assert!(
+            !base.join("wispcord").exists(),
+            "empty old app folder is removed"
+        );
+
+        // A second run, or one where the new folder already exists, does nothing.
+        std::fs::create_dir_all(&old).unwrap();
+        assert!(!migrate_config_dir(&old, &new).unwrap());
+        assert!(old.exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn migration_never_removes_a_foreign_parent() {
+        let base = scratch_dir("foreign");
+        let shared = base.join("dot-config");
+        let old = shared.join("wispcord");
+        let new = shared.join("wisp");
+        std::fs::create_dir_all(&old).unwrap();
+
+        assert!(migrate_config_dir(&old, &new).unwrap());
+        assert!(shared.exists(), "a parent like ~/.config stays");
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

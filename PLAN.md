@@ -1,4 +1,4 @@
-# Wispcord: a native Rust Discord client
+# Wisp: a native Rust Discord client
 
 A lightweight, non-Electron desktop client that talks to Discord's real API.
 
@@ -31,7 +31,7 @@ A lightweight, non-Electron desktop client that talks to Discord's real API.
 ## Architecture
 
 ```
-wispcord/                 (cargo workspace)
+wisp/                 (cargo workspace)
 ├── crates/
 │   ├── core/       # Discord protocol: no UI code
 │   │   ├── gateway   # WebSocket: connect, heartbeat, identify, resume, dispatch events

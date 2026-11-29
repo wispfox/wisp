@@ -1,6 +1,6 @@
 # Platforms
 
-Wispcord targets Windows and Linux (X11 and Wayland) equally. See the
+Wisp targets Windows and Linux (X11 and Wayland) equally. See the
 cross-platform table in [PLAN.md](../PLAN.md) for the full plan.
 
 ## Terminal client (0.1.0)

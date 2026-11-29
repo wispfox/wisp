@@ -1,17 +1,18 @@
 [package]
-name = "wispcord-cli"
-description = "Terminal frontend for testing Wispcord's protocol layer"
+name = "wisp-cli"
+description = "Terminal frontend for testing Wisp's protocol layer"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
+publish.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "wispcord-cli"
+name = "wisp-cli"
 path = "src/main.rs"
 
 [dependencies]
-wispcord-core.workspace = true
+wisp-core.workspace = true
 anyhow.workspace = true
 qrcode.workspace = true
 rpassword.workspace = true

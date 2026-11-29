@@ -15,7 +15,7 @@ use crate::{Error, Result, Token};
 pub const API_BASE: &str = "https://discord.com/api/v9";
 
 /// Sent as the HTTP `User-Agent` and as `browser_user_agent` on identify.
-pub const USER_AGENT: &str = concat!("Wispcord/", env!("CARGO_PKG_VERSION"));
+pub const USER_AGENT: &str = concat!("Wisp/", env!("CARGO_PKG_VERSION"));
 
 const MAX_RATE_LIMIT_RETRIES: u32 = 3;
 /// Longer waits than this are returned as errors instead of silently blocking.

@@ -1,6 +1,6 @@
 //! Discord data types.
 //!
-//! Only the fields Wispcord uses are modelled, and almost everything has a
+//! Only the fields Wisp uses are modelled, and almost everything has a
 //! default, because user-account payloads vary a lot between client
 //! capabilities and API changes. Unknown fields are ignored.
 

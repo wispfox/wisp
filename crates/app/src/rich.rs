@@ -8,10 +8,10 @@ use iced::widget::{column, container, rich_text, text, Column};
 use iced::{Background, Border, Element, Fill, Font, Padding};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
-use wispcord_core::markdown::{Block, Span as MdSpan, SpanKind};
-use wispcord_core::model::Id;
-use wispcord_core::store::Store;
-use wispcord_core::text::clean;
+use wisp_core::markdown::{Block, Span as MdSpan, SpanKind};
+use wisp_core::model::Id;
+use wisp_core::store::Store;
+use wisp_core::text::clean;
 
 use crate::app::Message;
 use crate::chat::Msg;

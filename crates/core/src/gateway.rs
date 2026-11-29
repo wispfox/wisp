@@ -538,7 +538,7 @@ fn client_properties() -> Value {
     };
     json!({
         "os": os,
-        "browser": "Wispcord",
+        "browser": "Wisp",
         "device": "",
         "system_locale": "en-US",
         "browser_user_agent": USER_AGENT,
@@ -599,7 +599,7 @@ fn parse_dispatch(name: Option<&str>, data: Value) -> Result<Option<Event>> {
 mod tests {
     use super::*;
 
-    /// Talks to the real gateway: `cargo test -p wispcord-core -- --ignored`.
+    /// Talks to the real gateway: `cargo test -p wisp-core -- --ignored`.
     #[tokio::test]
     #[ignore = "needs network access to discord"]
     async fn bad_token_is_rejected_by_discord() {

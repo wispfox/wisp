@@ -5467,7 +5467,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "wispcord-app"
+name = "wisp-app"
 version = "0.3.1"
 dependencies = [
  "directories",
@@ -5481,11 +5481,11 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
- "wispcord-core",
+ "wisp-core",
 ]
 
 [[package]]
-name = "wispcord-cli"
+name = "wisp-cli"
 version = "0.3.1"
 dependencies = [
  "anyhow",
@@ -5494,11 +5494,11 @@ dependencies = [
  "rustls",
  "tokio",
  "tracing-subscriber",
- "wispcord-core",
+ "wisp-core",
 ]
 
 [[package]]
-name = "wispcord-core"
+name = "wisp-core"
 version = "0.3.1"
 dependencies = [
  "base64 0.22.1",

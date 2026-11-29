@@ -8,8 +8,8 @@ it. The app reads it on startup (live reloading comes in 0.6.0).
 
 | Platform | Path |
 |---|---|
-| Windows | `%APPDATA%\wispcord\config\theme.toml` |
-| Linux | `~/.config/wispcord/theme.toml` (or `$XDG_CONFIG_HOME/wispcord/theme.toml`) |
+| Windows | `%APPDATA%\wisp\config\theme.toml` |
+| Linux | `~/.config/wisp/theme.toml` (or `$XDG_CONFIG_HOME/wisp/theme.toml`) |
 
 If the file can't be read or isn't valid, the app uses the built-in theme
 and shows the reason in a notice above the messages.

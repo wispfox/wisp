@@ -1,9 +1,10 @@
 [package]
-name = "wispcord-core"
-description = "Discord protocol layer for Wispcord: gateway, REST, models and auth"
+name = "wisp-core"
+description = "Discord protocol layer for Wisp: gateway, REST, models and auth"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
+publish.workspace = true
 rust-version.workspace = true
 
 [dependencies]

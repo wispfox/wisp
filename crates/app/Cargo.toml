@@ -1,17 +1,18 @@
 [package]
-name = "wispcord-app"
-description = "The Wispcord desktop client"
+name = "wisp-app"
+description = "The Wisp desktop client"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
+publish.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "wispcord"
+name = "wisp"
 path = "src/main.rs"
 
 [dependencies]
-wispcord-core.workspace = true
+wisp-core.workspace = true
 directories.workspace = true
 futures-util.workspace = true
 iced.workspace = true

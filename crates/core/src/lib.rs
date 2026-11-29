@@ -1,4 +1,4 @@
-//! Discord protocol layer for Wispcord.
+//! Discord protocol layer for Wisp.
 //!
 //! Nothing in here knows about a UI. Frontends log in through [`auth`], talk to
 //! the REST API through [`http::Http`] and receive live events from

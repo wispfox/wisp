@@ -2,7 +2,7 @@
 //!
 //! Discord answers some requests (like the QR login ticket exchange) with a
 //! 400 and a captcha [`Challenge`] instead of a result. The user has to solve
-//! it themselves; Wispcord never solves or skips captchas. hCaptcha only runs
+//! it themselves; Wisp never solves or skips captchas. hCaptcha only runs
 //! in a web page, so [`Page`] serves a one-off page on 127.0.0.1 that the
 //! frontend opens in the user's browser. Solving it there hands a
 //! [`Solution`] back, and the request is sent again with it.
@@ -316,7 +316,7 @@ const PAGE_TEMPLATE: &str = r#"<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Wispcord captcha</title>
+<title>Wisp captcha</title>
 <style>
   body { margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center;
          background: #313338; color: #dbdee1; font-family: system-ui, sans-serif; }
@@ -329,7 +329,7 @@ const PAGE_TEMPLATE: &str = r#"<!doctype html>
 <body>
 <main>
   <h1>Discord wants a captcha</h1>
-  <p>Solve it to finish logging in to Wispcord.</p>
+  <p>Solve it to finish logging in to Wisp.</p>
   <div id="captcha"></div>
   <p id="status">Loading the captcha...</p>
 </main>
@@ -353,10 +353,10 @@ const PAGE_TEMPLATE: &str = r#"<!doctype html>
     try {
       const response = await fetch("solved", { method: "POST", body: token });
       status.textContent = response.ok
-        ? "Done. You can close this tab and go back to Wispcord."
-        : "Wispcord didn't accept that answer. Try again.";
+        ? "Done. You can close this tab and go back to Wisp."
+        : "Wisp didn't accept that answer. Try again.";
     } catch (error) {
-      status.textContent = "Couldn't reach Wispcord. Is it still running?";
+      status.textContent = "Couldn't reach Wisp. Is it still running?";
     }
   }
   window.start = start;

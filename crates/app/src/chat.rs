@@ -18,13 +18,13 @@ use iced::widget::{
 use iced::{Center, Element, Fill, Font, Subscription};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
-use wispcord_core::gateway::{Event, GatewayHandle};
-use wispcord_core::http::Http;
-use wispcord_core::markdown::{self, Block};
-use wispcord_core::model::{Channel, ChannelKind, Id as DiscordId, Message as ChatMessage, User};
-use wispcord_core::store::Store;
-use wispcord_core::text::clean;
-use wispcord_core::Error;
+use wisp_core::gateway::{Event, GatewayHandle};
+use wisp_core::http::Http;
+use wisp_core::markdown::{self, Block};
+use wisp_core::model::{Channel, ChannelKind, Id as DiscordId, Message as ChatMessage, User};
+use wisp_core::store::Store;
+use wisp_core::text::clean;
+use wisp_core::Error;
 
 use crate::app::Message;
 use crate::rich;

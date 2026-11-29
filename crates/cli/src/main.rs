@@ -4,14 +4,14 @@ use anyhow::{bail, Context, Result};
 use qrcode::render::unicode::Dense1x2;
 use qrcode::QrCode;
 use tokio::io::{AsyncBufReadExt, BufReader};
-use wispcord_core::auth::captcha::{Challenge, Page, Solution};
-use wispcord_core::auth::remote::{self, RemoteAuthEvent};
-use wispcord_core::auth::storage;
-use wispcord_core::gateway::{self, Event, GatewayHandle};
-use wispcord_core::http::{Http, MessagesAnchor};
-use wispcord_core::model::{ChannelKind, Id, Message, User};
-use wispcord_core::store::Store;
-use wispcord_core::{Error, Token};
+use wisp_core::auth::captcha::{Challenge, Page, Solution};
+use wisp_core::auth::remote::{self, RemoteAuthEvent};
+use wisp_core::auth::storage;
+use wisp_core::gateway::{self, Event, GatewayHandle};
+use wisp_core::http::{Http, MessagesAnchor};
+use wisp_core::model::{ChannelKind, Id, Message, User};
+use wisp_core::store::Store;
+use wisp_core::{Error, Token};
 
 /// Prints a line with control characters removed. Text from Discord can contain
 /// terminal escape sequences that would change the terminal title, write to the
@@ -29,7 +29,7 @@ macro_rules! say_err {
 }
 
 fn terminal_safe(text: &str) -> String {
-    wispcord_core::text::clean(text).into_owned()
+    wisp_core::text::clean(text).into_owned()
 }
 
 const HELP: &str = "\
@@ -69,7 +69,7 @@ impl Options {
                 "--logout" => options.logout = true,
                 "-h" | "--help" => {
                     say!(
-                        "usage: wispcord-cli [--token] [--light-terminal] [--logout]\n\n\
+                        "usage: wisp-cli [--token] [--light-terminal] [--logout]\n\n\
                          The login is saved in the OS credential store and reused.\n\n  \
                          --token           paste a token instead of scanning a QR code\n  \
                          --light-terminal  draw the QR code for a light background\n  \
@@ -109,7 +109,7 @@ async fn run() -> Result<()> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("WISPCORD_LOG")
+            tracing_subscriber::EnvFilter::try_from_env("WISP_LOG")
                 .unwrap_or_else(|_| "warn".into()),
         )
         .with_writer(std::io::stderr)
