@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use iced::task::{self, Task};
 use iced::widget::image::Handle;
 use iced::widget::operation::RelativeOffset;
-use iced::widget::scrollable::Viewport;
+use iced::widget::scrollable::{Anchor, Viewport};
 use iced::widget::tooltip::Position;
 use iced::widget::{
     button, center, column, container, image, keyed_column, mouse_area, operation, row, scrollable,
@@ -73,8 +73,6 @@ const MAX_MESSAGE_CHARS: usize = 2000;
 const MARKDOWN_CACHE_LIMIT: usize = 5000;
 
 const MESSAGES: &str = "messages";
-/// Key for the "beginning of channel" and loading lines. Snowflakes are never 0.
-const HEADER_KEY: u64 = 0;
 /// Minimum time between showing or loading another page of older messages.
 const PAGE_COOLDOWN: Duration = Duration::from_millis(300);
 
@@ -910,11 +908,15 @@ impl Chat {
             ));
         }
 
-        container(scrollable(rail).height(Fill).direction(thin_scrollbar()))
-            .width(s.rail_width)
-            .height(Fill)
-            .style(theme::panel(c.rail, c.text))
-            .into()
+        container(
+            scrollable(rail)
+                .height(Fill)
+                .direction(thin_scrollbar(Anchor::Start)),
+        )
+        .width(s.rail_width)
+        .height(Fill)
+        .style(theme::panel(c.rail, c.text))
+        .into()
     }
 
     fn sidebar<'a>(&'a self, tokens: &'a Tokens) -> Element<'a, Message> {
@@ -948,7 +950,9 @@ impl Chat {
 
         let mut panel = column![
             header,
-            scrollable(list).height(Fill).direction(thin_scrollbar()),
+            scrollable(list)
+                .height(Fill)
+                .direction(thin_scrollbar(Anchor::Start)),
         ];
         if self.user_menu {
             // Material's menu: a raised surface with full-width items.
@@ -1382,50 +1386,45 @@ impl Chat {
         // older messages are added above it, instead of redoing all of them.
         // Horizontal padding lives on each message, so the hover background
         // reaches the edges like Discord's.
-        let mut list = keyed_column(std::iter::empty())
-            .spacing(0)
-            .padding(iced::Padding {
-                top: 8.0,
-                right: 0.0,
-                bottom: 16.0,
-                left: 0.0,
-            })
-            .width(Fill);
-        if start == 0 && self.exhausted.contains(&channel.id) {
-            list = list.push(
-                HEADER_KEY,
-                container(
-                    text(format!(
-                        "This is the beginning of {}.",
-                        clean(&channel.label())
-                    ))
-                    .color(c.text_muted),
+        let header: Option<Element<'a, Message>> =
+            if start == 0 && self.exhausted.contains(&channel.id) {
+                Some(
+                    container(
+                        text(format!(
+                            "This is the beginning of {}.",
+                            clean(&channel.label())
+                        ))
+                        .color(c.text_muted),
+                    )
+                    .padding([16, 16])
+                    .into(),
                 )
-                .padding([16, 16]),
-            );
-        } else if self.loading_older {
-            list = list.push(
-                HEADER_KEY,
-                container(text("Loading older messages...").color(c.text_muted)).padding([16, 16]),
-            );
-        }
+            } else if self.loading_older {
+                Some(
+                    container(text("Loading older messages...").color(c.text_muted))
+                        .padding([16, 16])
+                        .into(),
+                )
+            } else {
+                None
+            };
+        let mut rows = Vec::with_capacity(all.len() - start);
         let mut previous = start.checked_sub(1).map(|i| all[i]);
         for message in &all[start..] {
-            let key = message.id.parse().unwrap_or(HEADER_KEY);
+            let key = message.id.parse().unwrap_or(0);
             let body = self.message_body(message, channel.guild_id.as_deref(), tokens);
             let hovered = self.hovered_message.as_deref() == Some(message.id.as_str());
-            list = list.push(
+            rows.push((
                 key,
                 message_view(message, previous, body, hovered, &self.images, tokens),
-            );
+            ));
             previous = Some(message);
         }
 
-        let messages = scrollable(list)
+        let messages = scrollable(message_list(header, rows))
             .id(Id::new(MESSAGES))
-            .anchor_bottom()
             .on_scroll(|viewport| Message::Chat(Msg::Scrolled(viewport)))
-            .direction(thin_scrollbar())
+            .direction(thin_scrollbar(Anchor::End))
             .height(Fill)
             .width(Fill);
 
@@ -1521,32 +1520,38 @@ impl Chat {
         ]
         .height(Fill);
 
+        // Always a stack, even with the picker closed: switching between a
+        // column and a stack would rebuild the message list's state and lose
+        // the scroll position.
+        let layers = stack![body];
         if !(can_send && self.picker.open) {
-            return body.into();
+            return layers.into();
         }
         // The picker floats above the message box on the right, like
         // Discord's popup. Clicking anywhere else closes it.
-        stack![
-            body,
-            mouse_area(Space::new().width(Fill).height(Fill))
-                .on_press(Message::Chat(Msg::TogglePicker)),
-            container(picker::view(
-                &self.store,
-                &channel.id,
-                &self.picker,
-                &self.images,
-                tokens,
-            ))
-            .align_right(Fill)
-            .align_bottom(Fill)
-            .padding(iced::Padding {
-                top: 0.0,
-                right: 16.0,
-                bottom: 78.0,
-                left: 0.0,
-            }),
-        ]
-        .into()
+        layers
+            .push(
+                mouse_area(Space::new().width(Fill).height(Fill))
+                    .on_press(Message::Chat(Msg::TogglePicker)),
+            )
+            .push(
+                container(picker::view(
+                    &self.store,
+                    &channel.id,
+                    &self.picker,
+                    &self.images,
+                    tokens,
+                ))
+                .align_right(Fill)
+                .align_bottom(Fill)
+                .padding(iced::Padding {
+                    top: 0.0,
+                    right: 16.0,
+                    bottom: 78.0,
+                    left: 0.0,
+                }),
+            )
+            .into()
     }
 }
 
@@ -1674,13 +1679,46 @@ enum Face {
     Icon(Icon),
 }
 
-/// Discord's scrollbars are thin and only there when needed.
-fn thin_scrollbar() -> scrollable::Direction {
+/// The message list. Keyed by message id so iced keeps each message's
+/// laid-out text when older messages are added above it.
+///
+/// The header line stays outside the keyed column: iced 0.14's
+/// `keyed_column` reuses a child's state without checking that the widget
+/// type matches, so its children must all be the same kind of widget (#3).
+fn message_list<'a>(
+    header: Option<Element<'a, Message>>,
+    rows: Vec<(u64, Element<'a, Message>)>,
+) -> Element<'a, Message> {
+    let mut list = keyed_column(std::iter::empty()).width(Fill);
+    for (key, row) in rows {
+        list = list.push(key, row);
+    }
+    // Horizontal padding lives on each message, so the hover background
+    // reaches the edges.
+    Column::new()
+        .push(header)
+        .push(list)
+        .padding(iced::Padding {
+            top: 8.0,
+            right: 0.0,
+            bottom: 16.0,
+            left: 0.0,
+        })
+        .width(Fill)
+        .into()
+}
+
+/// Thin vertical scrollbars.
+///
+/// The anchor is part of the scrollbar config: `Scrollable::direction`
+/// replaces it, so an `anchor_bottom()` called before it is lost (#4).
+fn thin_scrollbar(anchor: Anchor) -> scrollable::Direction {
     scrollable::Direction::Vertical(
         scrollable::Scrollbar::new()
             .width(4)
             .scroller_width(4)
-            .margin(2),
+            .margin(2)
+            .anchor(anchor),
     )
 }
 
@@ -1885,6 +1923,41 @@ fn typing_text(typists: Option<&Vec<(DiscordId, String, Instant)>>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iced_core::widget::Tree;
+
+    #[test]
+    fn thin_scrollbar_keeps_its_anchor() {
+        // The message list counts offsets from the bottom; this broke when
+        // the anchor was set before `direction()` replaced it.
+        let bottom = thin_scrollbar(Anchor::End);
+        let bar = bottom.vertical().expect("vertical scrollbar");
+        assert_eq!(*bar, bar.anchor(Anchor::End));
+        assert_ne!(*bar, bar.anchor(Anchor::Start));
+    }
+
+    fn row_widget<'a>() -> Element<'a, Message> {
+        mouse_area(text("message")).into()
+    }
+
+    #[test]
+    fn message_list_never_hands_a_message_the_header_state() {
+        let before = message_list(
+            Some(text("Loading older messages...").into()),
+            vec![(1, row_widget()), (2, row_widget())],
+        );
+        let mut tree = Tree::new(&before);
+        // Another channel: no header, different keys, more messages.
+        let after = message_list(
+            None,
+            vec![(7, row_widget()), (8, row_widget()), (9, row_widget())],
+        );
+        tree.diff(&after);
+
+        let expected = Tree::new(row_widget()).tag;
+        let rows = tree.children.last().expect("keyed column");
+        assert_eq!(rows.children.len(), 3);
+        assert!(rows.children.iter().all(|child| child.tag == expected));
+    }
 
     #[test]
     fn parses_discord_timestamps() {

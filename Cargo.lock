@@ -6337,6 +6337,7 @@ dependencies = [
  "directories",
  "futures-util",
  "iced",
+ "iced_core",
  "jiff",
  "open",
  "rustls",

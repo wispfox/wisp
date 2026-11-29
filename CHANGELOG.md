@@ -30,6 +30,11 @@ All notable changes are listed here. The format follows
 - Theme tokens `colors.divider`, `colors.outline` and `colors.message_hover` (optional)
 - Theme tokens `colors.link`, `colors.mention` and `colors.mention_background` (optional, so existing theme files still work)
 
+### Fixed
+
+- `wisp-app`: the message list could panic with "Downcast widget state" after loading older messages or switching channels, because iced's keyed column reuses widget state without checking its type and the list mixed messages with the header line (#3)
+- `wisp-app`: scrolling to the bottom of a channel jumped back to the top, because setting the thin scrollbar dropped the list's bottom anchor (#4). Opening the emoji picker also no longer resets the scroll position
+
 ## [0.3.1] - 2026-11-29
 
 ### Fixed
