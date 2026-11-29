@@ -8,8 +8,8 @@ use std::collections::{HashMap, VecDeque};
 
 use crate::gateway::Event;
 use crate::model::{
-    Channel, ChannelKind, Emoji, Guild, Id, Member, Message, Reaction, Ready, Role, User,
-    VoiceState,
+    Channel, ChannelKind, Emoji, Guild, GuildEmoji, Id, Member, Message, Reaction, Ready, Role,
+    User, VoiceState,
 };
 use crate::permissions::{self, Permissions};
 
@@ -31,6 +31,7 @@ pub struct GuildEntry {
     pub roles: HashMap<Id, Role>,
     /// The current user's roles in this guild.
     pub my_roles: Vec<Id>,
+    pub emojis: Vec<GuildEmoji>,
     pub unavailable: bool,
 }
 
@@ -84,6 +85,11 @@ impl Store {
                     guild
                         .roles
                         .insert(change.role.id.clone(), change.role.clone());
+                }
+            }
+            Event::GuildEmojisUpdate(update) => {
+                if let Some(guild) = self.guilds.get_mut(&update.guild_id) {
+                    guild.emojis = update.emojis.clone();
                 }
             }
             Event::RoleDelete(delete) => {
@@ -175,6 +181,7 @@ impl Store {
                 .map(|r| (r.id.clone(), r.clone()))
                 .collect(),
             my_roles,
+            emojis: guild.emojis.clone(),
             unavailable: guild.unavailable,
         };
         if !self.guilds.contains_key(&guild.id) {
@@ -417,6 +424,35 @@ impl Store {
             .contains(Permissions::VIEW_CHANNEL | needed)
     }
 
+    /// A custom emoji named `name` that the current user may send in this
+    /// channel, preferring the channel's own server.
+    ///
+    /// Discord's rules: without Nitro (any tier), only the current server's
+    /// emoji and no animated ones. Unavailable emoji, and ones limited to
+    /// roles the user doesn't have, never count.
+    pub fn usable_emoji(&self, name: &str, channel_id: &str) -> Option<&GuildEmoji> {
+        let nitro = self
+            .me
+            .as_ref()
+            .and_then(|me| me.premium_type)
+            .is_some_and(|tier| tier > 0);
+        let here = self
+            .channels
+            .get(channel_id)
+            .and_then(|c| c.guild_id.as_deref());
+        if let Some(found) = here
+            .and_then(|id| self.guilds.get(id))
+            .and_then(|guild| usable_in(guild, name, here, nitro))
+        {
+            return Some(found);
+        }
+        if !nitro {
+            return None;
+        }
+        self.guilds()
+            .find_map(|guild| usable_in(guild, name, here, nitro))
+    }
+
     /// Who's connected to a voice channel.
     pub fn voice_members(&self, channel_id: &str) -> Vec<&VoiceState> {
         let guild = self
@@ -434,6 +470,22 @@ impl Store {
         members.sort_by(|a, b| a.user_id.cmp(&b.user_id));
         members
     }
+}
+
+/// See [`Store::usable_emoji`] for the rules.
+fn usable_in<'a>(
+    guild: &'a GuildEntry,
+    name: &str,
+    here: Option<&str>,
+    nitro: bool,
+) -> Option<&'a GuildEmoji> {
+    let in_this_server = here == Some(guild.id.as_str());
+    guild.emojis.iter().find(|emoji| {
+        emoji.name == name
+            && emoji.available
+            && (emoji.roles.is_empty() || emoji.roles.iter().any(|r| guild.my_roles.contains(r)))
+            && (nitro || (in_this_server && !emoji.animated))
+    })
 }
 
 fn add_reaction(reactions: &mut Vec<Reaction>, emoji: &Emoji, mine: bool) {
@@ -654,6 +706,72 @@ mod tests {
                 .unwrap();
         store.apply(&Event::VoiceStateUpdate(Box::new(leave)));
         assert!(store.voice_members("14").is_empty());
+    }
+
+    #[test]
+    fn custom_emoji_follow_discord_rules() {
+        let mut ready = ready();
+        ready.guilds[0].emojis = serde_json::from_value(json!([
+            {"id": "70", "name": "blob"},
+            {"id": "71", "name": "wave", "animated": true},
+            {"id": "72", "name": "mods", "roles": ["200"]},
+            {"id": "73", "name": "admins", "roles": ["300"]},
+            {"id": "74", "name": "gone", "available": false}
+        ]))
+        .unwrap();
+        ready.guilds.push(
+            serde_json::from_value(json!({
+                "id": "101", "name": "Other",
+                "emojis": [{"id": "80", "name": "far"}],
+                "channels": [{"id": "60", "type": 0, "name": "x", "guild_id": "101"}]
+            }))
+            .unwrap(),
+        );
+        let found = |store: &Store, name: &str, channel: &str| {
+            store.usable_emoji(name, channel).map(|e| e.id.clone())
+        };
+
+        let mut store = Store::new();
+        store.apply(&Event::Ready(Box::new(ready.clone())));
+        assert_eq!(found(&store, "blob", "11").as_deref(), Some("70"));
+        assert_eq!(found(&store, "wave", "11"), None, "animated needs Nitro");
+        assert_eq!(
+            found(&store, "mods", "11").as_deref(),
+            Some("72"),
+            "has the role"
+        );
+        assert_eq!(found(&store, "admins", "11"), None, "missing the role");
+        assert_eq!(found(&store, "gone", "11"), None, "unavailable");
+        assert_eq!(found(&store, "far", "11"), None, "other server needs Nitro");
+        assert_eq!(found(&store, "blob", "50"), None, "DMs need Nitro");
+
+        ready.user.premium_type = Some(2);
+        store.apply(&Event::Ready(Box::new(ready)));
+        assert_eq!(found(&store, "wave", "11").as_deref(), Some("71"));
+        assert_eq!(found(&store, "far", "11").as_deref(), Some("80"));
+        assert_eq!(found(&store, "blob", "50").as_deref(), Some("70"));
+        assert_eq!(
+            found(&store, "gone", "11"),
+            None,
+            "Nitro doesn't fix unavailable"
+        );
+    }
+
+    #[test]
+    fn emoji_updates_replace_the_list() {
+        let mut store = store();
+        let update: crate::model::GuildEmojisUpdate = serde_json::from_value(json!({
+            "guild_id": GUILD, "emojis": [{"id": "90", "name": "new"}]
+        }))
+        .unwrap();
+        store.apply(&Event::GuildEmojisUpdate(Box::new(update)));
+        assert_eq!(
+            store
+                .usable_emoji("new", "11")
+                .map(|e| e.markup())
+                .as_deref(),
+            Some("<:new:90>")
+        );
     }
 
     #[test]

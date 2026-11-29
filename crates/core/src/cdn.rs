@@ -170,6 +170,7 @@ mod tests {
             global_name: None,
             discriminator: discriminator.map(Into::into),
             avatar: avatar.map(Into::into),
+            premium_type: None,
         }
     }
 

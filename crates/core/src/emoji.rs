@@ -28,6 +28,100 @@ pub fn only_emoji(text: &str) -> Option<Vec<&str>> {
     Some(found)
 }
 
+/// Discord's names for some emoji differ from the GitHub list the `emojis`
+/// crate uses. These map Discord's name to GitHub's.
+const DISCORD_NAMES: &[(&str, &str)] = &[
+    ("slight_smile", "slightly_smiling_face"),
+    ("slight_frown", "slightly_frowning_face"),
+    ("upside_down", "upside_down_face"),
+    ("hugging", "hugs"),
+    ("nerd", "nerd_face"),
+    ("zipper_mouth", "zipper_mouth_face"),
+    ("money_mouth", "money_mouth_face"),
+    ("head_bandage", "face_with_head_bandage"),
+    ("thermometer_face", "face_with_thermometer"),
+    ("cowboy", "cowboy_hat_face"),
+    ("skull_crossbones", "skull_and_crossbones"),
+];
+
+/// The emoji for a shortcode name (without colons), like `sob`.
+pub fn from_shortcode(name: &str) -> Option<&'static str> {
+    let name = DISCORD_NAMES
+        .iter()
+        .find(|(discord, _)| *discord == name)
+        .map_or(name, |(_, github)| github);
+    emojis::get_by_shortcode(name).map(|emoji| emoji.as_str())
+}
+
+/// Replaces `:name:` shortcodes with emoji, the way Discord's client does
+/// before sending. `custom` gets the first say, for server emoji the user may
+/// use, and should return their `<:name:id>` markup. Code, links, existing
+/// `<...>` markup and `\:escaped:` text are left alone, as are unknown names.
+pub fn expand_shortcodes(text: &str, custom: impl Fn(&str) -> Option<String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if let Some(len) = literal_len(rest) {
+            out.push_str(&rest[..len]);
+            rest = &rest[len..];
+            continue;
+        }
+        if c == '\\' {
+            let escaped = rest[1..].chars().next().map_or(0, char::len_utf8);
+            out.push_str(&rest[..1 + escaped]);
+            rest = &rest[1 + escaped..];
+            continue;
+        }
+        if c == ':' {
+            if let Some(end) = rest[1..].find(':') {
+                let name = &rest[1..1 + end];
+                if is_shortcode_name(name) {
+                    let replacement =
+                        custom(name).or_else(|| from_shortcode(name).map(str::to_owned));
+                    if let Some(replacement) = replacement {
+                        out.push_str(&replacement);
+                        rest = &rest[end + 2..];
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    out
+}
+
+fn is_shortcode_name(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'+')
+}
+
+/// How much of `rest` must be copied as it is: a code block, inline code, a
+/// link, or `<...>` markup like mentions and custom emoji.
+fn literal_len(rest: &str) -> Option<usize> {
+    if let Some(body) = rest.strip_prefix("```") {
+        return Some(body.find("```").map_or(rest.len(), |end| end + 6));
+    }
+    if let Some(body) = rest.strip_prefix("``") {
+        return body.find("``").map(|end| end + 4);
+    }
+    if let Some(body) = rest.strip_prefix('`') {
+        return body.find('`').map(|end| end + 2);
+    }
+    if rest.starts_with("https://") || rest.starts_with("http://") {
+        return Some(rest.find(char::is_whitespace).unwrap_or(rest.len()));
+    }
+    if rest.starts_with('<') {
+        let end = rest.get(..rest.len().min(128))?.find('>')?;
+        let inner = &rest[1..end];
+        return (!inner.is_empty() && !inner.contains(char::is_whitespace)).then_some(end + 1);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -71,5 +165,87 @@ mod tests {
         assert_eq!(only_emoji(&format!("hi {SOB}")), None);
         assert_eq!(only_emoji("1"), None);
         assert_eq!(only_emoji(""), Some(vec![]));
+    }
+
+    fn no_custom(_: &str) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn shortcodes_become_emoji() {
+        assert_eq!(from_shortcode("sob"), Some(SOB));
+        assert_eq!(
+            from_shortcode("slight_smile"),
+            Some("\u{1F642}"),
+            "Discord's name"
+        );
+        assert_eq!(from_shortcode("not_an_emoji"), None);
+
+        assert_eq!(
+            expand_shortcodes("crying :sob:", no_custom),
+            format!("crying {SOB}")
+        );
+        assert_eq!(
+            expand_shortcodes(":sob::sob:", no_custom),
+            format!("{SOB}{SOB}")
+        );
+        assert_eq!(
+            expand_shortcodes("at 10:30:sob:", no_custom),
+            format!("at 10:30{SOB}")
+        );
+        assert_eq!(
+            expand_shortcodes(":unknown: stays", no_custom),
+            ":unknown: stays"
+        );
+    }
+
+    #[test]
+    fn code_links_and_markup_are_left_alone() {
+        for text in [
+            "`:sob:`",
+            "``a :sob: b``",
+            "```\nlet x = \":sob:\";\n```",
+            "https://example.com/:sob:/x",
+            "<:sob:123>",
+            "<@123>",
+            r"\:sob:",
+            "unclosed `:sob:",
+        ] {
+            let expanded = expand_shortcodes(text, no_custom);
+            if text == "unclosed `:sob:" {
+                // A lone backtick isn't code, so this one does convert.
+                assert_eq!(expanded, format!("unclosed `{SOB}"));
+            } else {
+                assert_eq!(expanded, text, "{text:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn custom_emoji_win_over_standard_ones() {
+        let custom = |name: &str| (name == "sob").then(|| "<:sob:42>".to_owned());
+        assert_eq!(
+            expand_shortcodes(":sob: :joy:", custom),
+            "<:sob:42> \u{1F602}"
+        );
+    }
+
+    #[test]
+    fn odd_input_never_panics() {
+        for text in [
+            ":",
+            "::",
+            ":::",
+            "\\",
+            "\\\u{e9}",
+            "`",
+            "```",
+            "<",
+            "<>",
+            ":\u{e9}:",
+            "\u{e9}:sob:",
+        ] {
+            let _ = expand_shortcodes(text, no_custom);
+        }
     }
 }

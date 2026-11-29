@@ -20,11 +20,12 @@ use iced::{Center, Element, Fill, Font, Subscription};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 use wisp_core::cdn::{self, Cdn};
+use wisp_core::emoji;
 use wisp_core::gateway::{Event, GatewayHandle};
 use wisp_core::http::Http;
 use wisp_core::markdown::{self, Block, SpanKind};
 use wisp_core::model::{
-    Attachment, Channel, ChannelKind, Id as DiscordId, Message as ChatMessage, User,
+    Attachment, Channel, ChannelKind, GuildEmoji, Id as DiscordId, Message as ChatMessage, User,
 };
 use wisp_core::store::Store;
 use wisp_core::text::clean;
@@ -605,10 +606,16 @@ impl Chat {
         let Some(channel) = self.channel.clone() else {
             return Task::none();
         };
-        let content = self.draft.trim().to_owned();
-        if content.is_empty() || !self.store.can_send(&channel) {
+        let typed = self.draft.trim().to_owned();
+        if typed.is_empty() || !self.store.can_send(&channel) {
             return Task::none();
         }
+        let content = emoji::expand_shortcodes(&typed, |name| {
+            self.store
+                .usable_emoji(name, &channel)
+                .map(GuildEmoji::markup)
+        });
+        // Checked after expanding, since `<:name:id>` is longer than `:name:`.
         if content.chars().count() > MAX_MESSAGE_CHARS {
             self.notice = Some(format!(
                 "Messages can be at most {MAX_MESSAGE_CHARS} characters."
@@ -617,7 +624,8 @@ impl Chat {
         }
         self.draft.clear();
         self.typing_sent = None;
-        self.pending = Some(content.clone());
+        // What the user typed, to put back if sending fails.
+        self.pending = Some(typed);
         Task::batch([
             tasks::send_message(self.http.clone(), channel, content),
             scroll_to_newest(),
@@ -1359,7 +1367,7 @@ fn jumbo_emoji(blocks: &[Block]) -> Option<Vec<Jumbo>> {
                 name: name.clone(),
             }),
             SpanKind::Text => emoji.extend(
-                wisp_core::emoji::only_emoji(&span.text)?
+                emoji::only_emoji(&span.text)?
                     .into_iter()
                     .map(|e| Jumbo::Unicode(e.to_owned())),
             ),

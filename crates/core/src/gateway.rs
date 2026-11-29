@@ -27,8 +27,8 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use crate::http::USER_AGENT;
 use crate::inflate::Inflater;
 use crate::model::{
-    Channel, Guild, GuildDelete, Id, MemberUpdate, Message, MessageDelete, MessageUpdate,
-    ReactionChange, Ready, RoleChange, RoleDelete, TypingStart, VoiceState,
+    Channel, Guild, GuildDelete, GuildEmojisUpdate, Id, MemberUpdate, Message, MessageDelete,
+    MessageUpdate, ReactionChange, Ready, RoleChange, RoleDelete, TypingStart, VoiceState,
 };
 use crate::{Error, Result, Token};
 
@@ -86,6 +86,8 @@ pub enum Event {
     RoleDelete(RoleDelete),
     MemberUpdate(Box<MemberUpdate>),
     VoiceStateUpdate(Box<VoiceState>),
+    /// A server's custom emoji changed. Carries the full new list.
+    GuildEmojisUpdate(Box<GuildEmojisUpdate>),
     /// Someone started typing. Discord sends this about every 10 seconds
     /// while they keep typing.
     TypingStart(Box<TypingStart>),
@@ -587,6 +589,7 @@ fn parse_dispatch(name: Option<&str>, data: Value) -> Result<Option<Event>> {
         "GUILD_ROLE_DELETE" => Event::RoleDelete(parse(data)?),
         "GUILD_MEMBER_UPDATE" => Event::MemberUpdate(parse(data)?),
         "VOICE_STATE_UPDATE" => Event::VoiceStateUpdate(parse(data)?),
+        "GUILD_EMOJIS_UPDATE" => Event::GuildEmojisUpdate(parse(data)?),
         "TYPING_START" => Event::TypingStart(parse(data)?),
         other => {
             tracing::trace!(event = other, "ignored dispatch");

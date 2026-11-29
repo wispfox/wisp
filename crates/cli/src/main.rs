@@ -385,7 +385,12 @@ async fn handle_input(app: &mut App, line: &str) -> Result<bool> {
                 say!("you can't send messages in this channel");
             }
             Some(channel_id) => {
-                if let Err(err) = app.http.send_message(&channel_id, line).await {
+                let content = wisp_core::emoji::expand_shortcodes(line, |name| {
+                    app.store
+                        .usable_emoji(name, &channel_id)
+                        .map(|emoji| emoji.markup())
+                });
+                if let Err(err) = app.http.send_message(&channel_id, &content).await {
                     say!("send failed: {err}");
                 }
             }

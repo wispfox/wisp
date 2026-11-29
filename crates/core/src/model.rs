@@ -21,6 +21,10 @@ pub struct User {
     pub discriminator: Option<String>,
     #[serde(default)]
     pub avatar: Option<String>,
+    /// Nitro tier: 0 or missing is none, 1 Classic, 2 Nitro, 3 Basic. Only sent
+    /// for the current user.
+    #[serde(default)]
+    pub premium_type: Option<u8>,
 }
 
 impl User {
@@ -223,6 +227,8 @@ pub struct Guild {
     #[serde(default)]
     pub voice_states: Vec<VoiceState>,
     #[serde(default)]
+    pub emojis: Vec<GuildEmoji>,
+    #[serde(default)]
     pub unavailable: bool,
 }
 
@@ -407,6 +413,40 @@ pub struct MemberUpdate {
     pub roles: Vec<Id>,
     #[serde(default)]
     pub nick: Option<String>,
+}
+
+/// A server's custom emoji.
+#[derive(Debug, Clone, Deserialize)]
+pub struct GuildEmoji {
+    pub id: Id,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub animated: bool,
+    /// `false` when the server lost the boost level the emoji needs.
+    #[serde(default = "yes")]
+    pub available: bool,
+    /// If set, only members with one of these roles may use it.
+    #[serde(default)]
+    pub roles: Vec<Id>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl GuildEmoji {
+    /// How the emoji is written in a message.
+    pub fn markup(&self) -> String {
+        let prefix = if self.animated { "a" } else { "" };
+        format!("<{prefix}:{}:{}>", self.name, self.id)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct GuildEmojisUpdate {
+    pub guild_id: Id,
+    pub emojis: Vec<GuildEmoji>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
