@@ -77,6 +77,32 @@ pub enum SpanKind {
     },
 }
 
+/// The targets of links the reader can actually see in `blocks`: plain URLs
+/// outside spoilers. A masked link's target is hidden behind its label, so
+/// it isn't included.
+pub fn visible_links(blocks: &[Block]) -> Vec<&str> {
+    let mut links = Vec::new();
+    let mut stack: Vec<&Block> = blocks.iter().collect();
+    while let Some(block) = stack.pop() {
+        let spans = match block {
+            Block::Text(spans) | Block::Subtext(spans) | Block::Heading { spans, .. } => spans,
+            Block::Quote(inner) => {
+                stack.extend(inner);
+                continue;
+            }
+            Block::Code { .. } => continue,
+        };
+        for span in spans {
+            if let SpanKind::Link { url, masked: false } = &span.kind {
+                if span.style.spoiler.is_none() {
+                    links.push(url.as_str());
+                }
+            }
+        }
+    }
+    links
+}
+
 pub fn parse(input: &str) -> Vec<Block> {
     let mut parser = Parser { spoilers: 0 };
     let mut blocks = Vec::new();
@@ -555,7 +581,9 @@ fn italic_underscore(rest: &str) -> Option<&str> {
 /// `<t:unix>`, `<t:unix:style>` and `<https://...>`.
 fn angle(rest: &str) -> Option<(SpanKind, usize)> {
     // Everything we match is short; don't scan a whole message for '>'.
-    let close = rest.get(..rest.len().min(512))?.find('>')?;
+    // Searching bytes is safe because '>' is ASCII, and unlike slicing at
+    // 512 it can't fail inside a multi-byte character (#8).
+    let close = rest.bytes().take(512).position(|b| b == b'>')?;
     let inner = &rest[1..close];
     let consumed = close + 1;
     let digits = |s: &str| !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit());
@@ -660,6 +688,29 @@ fn autolink(rest: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mentions_parse_before_long_non_ascii_text() {
+        // Byte 512 used to land inside a character and skip the rule (#8).
+        for filler in ["\u{65e5}", "\u{e9}", "\u{1F600}"] {
+            let input = format!("<@123> {}", filler.repeat(300));
+            let spans = only_text_block(&input);
+            assert_eq!(spans[0].kind, SpanKind::User("123".into()), "{filler}");
+        }
+    }
+
+    #[test]
+    fn only_shown_links_are_visible() {
+        let blocks = parse(
+            "see https://a.example and [docs](https://hidden.example)\n\
+             > quoted https://b.example\n\
+             ||https://spoiler.example||\n\
+             ```\nhttps://code.example\n```",
+        );
+        let mut links = visible_links(&blocks);
+        links.sort_unstable();
+        assert_eq!(links, vec!["https://a.example", "https://b.example"]);
+    }
 
     fn text(spans: &[Span]) -> String {
         spans.iter().map(|s| s.text.as_str()).collect()

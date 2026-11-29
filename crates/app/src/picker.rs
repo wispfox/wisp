@@ -138,9 +138,20 @@ impl Choice {
     }
 }
 
+/// Where the last word of the draft starts: just after the last whitespace
+/// character, which can be more than one byte (no-break or full-width
+/// spaces, #5).
+fn last_word_start(draft: &str) -> usize {
+    draft
+        .char_indices()
+        .rev()
+        .find(|(_, c)| c.is_whitespace())
+        .map_or(0, |(i, c)| i + c.len_utf8())
+}
+
 /// The `:name` the user is typing at the end of the draft, without the colon.
 pub fn typed_query(draft: &str) -> Option<&str> {
-    let start = draft.rfind(char::is_whitespace).map_or(0, |i| i + 1);
+    let start = last_word_start(draft);
     let token = draft[start..].strip_prefix(':')?;
     let is_name = token
         .chars()
@@ -150,7 +161,7 @@ pub fn typed_query(draft: &str) -> Option<&str> {
 
 /// Replaces the `:name` being typed with the chosen emoji.
 pub fn accept(draft: &str, choice: &Choice) -> String {
-    let start = draft.rfind(char::is_whitespace).map_or(0, |i| i + 1);
+    let start = last_word_start(draft);
     format!("{}{} ", &draft[..start], choice.text())
 }
 
@@ -836,6 +847,21 @@ mod tests {
         assert!(cut.ends_with("..."));
         assert!(cut.trim_end_matches("...").chars().count() <= MAX_SERVER_CHARS);
         assert_eq!(short(&"\u{e9}".repeat(40), 3), "\u{e9}\u{e9}\u{e9}...");
+    }
+
+    #[test]
+    fn multi_byte_spaces_dont_crash() {
+        // No-break, em and ideographic spaces are 2-3 bytes long (#5).
+        let sob = Choice::Unicode {
+            emoji: "\u{1F62D}",
+            name: "sob",
+        };
+        for space in ["\u{a0}", "\u{2003}", "\u{3000}"] {
+            let draft = format!("a{space}:so");
+            assert_eq!(typed_query(&draft), Some("so"));
+            assert_eq!(accept(&draft, &sob), format!("a{space}\u{1F62D} "));
+        }
+        assert_eq!(typed_query("\u{3000}"), None);
     }
 
     #[test]

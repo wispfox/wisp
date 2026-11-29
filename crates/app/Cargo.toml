@@ -29,3 +29,4 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 # Widget trees for tests; same version iced 0.14 already uses.
 iced_core = "0.14"
+serde_json.workspace = true

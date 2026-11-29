@@ -57,10 +57,38 @@ pub fn save(token: &Token) -> Result<()> {
 /// Removes the saved token, including one saved under the old name. Does
 /// nothing if none is saved.
 pub fn clear() -> Result<()> {
-    delete(SERVICE)?;
-    delete(LEGACY_SERVICE)
+    clear_with(delete)
+}
+
+/// Tries both entries even if the first fails: a legacy entry left behind
+/// would be migrated back on the next start, logging the user in again (#9).
+fn clear_with(delete: impl Fn(&str) -> Result<()>) -> Result<()> {
+    let current = delete(SERVICE);
+    let legacy = delete(LEGACY_SERVICE);
+    current.and(legacy)
 }
 
 fn storage_error(err: keyring::Error) -> Error {
     Error::Storage(err.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn logout_clears_the_legacy_entry_even_if_the_first_delete_fails() {
+        let deleted = RefCell::new(Vec::new());
+        let result = clear_with(|service| {
+            deleted.borrow_mut().push(service.to_owned());
+            if service == SERVICE {
+                Err(Error::Storage("locked".into()))
+            } else {
+                Ok(())
+            }
+        });
+        assert!(result.is_err(), "the failure is still reported");
+        assert_eq!(*deleted.borrow(), vec![SERVICE, LEGACY_SERVICE]);
+    }
 }

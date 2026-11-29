@@ -296,11 +296,22 @@ impl Login {
 /// Opens the local captcha page in the browser. Only our own 127.0.0.1 page is
 /// opened from here.
 fn open_captcha(url: &str) -> Result<(), String> {
-    if !url.starts_with("http://127.0.0.1:") {
+    if !is_local_page(url) {
         return Err("That isn't the local captcha page.".into());
     }
     open::that_detached(url)
         .map_err(|e| format!("Couldn't open your browser ({e}). Open {url} yourself."))
+}
+
+/// `http://127.0.0.1:<port>/...` and nothing else. A prefix check isn't
+/// enough: in `http://127.0.0.1:1@evil.example/` the host is `evil.example`
+/// (#10), so everything up to the path has to be just the port.
+fn is_local_page(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://127.0.0.1:") else {
+        return false;
+    };
+    let port = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
 }
 
 #[cfg(test)]
@@ -311,6 +322,12 @@ mod tests {
     fn only_the_local_captcha_page_opens() {
         assert!(open_captcha("https://evil.example/").is_err());
         assert!(open_captcha("file:///etc/passwd").is_err());
+        assert!(is_local_page("http://127.0.0.1:51234/abc123/"));
+        assert!(!is_local_page("http://127.0.0.1:1@evil.example/"));
+        assert!(!is_local_page("http://127.0.0.1:80\\@evil.example/"));
+        assert!(!is_local_page("http://127.0.0.1:99999/"));
+        assert!(!is_local_page("http://127.0.0.1:/"));
+        assert!(!is_local_page("http://127.0.0.1.evil.example:80/"));
     }
 
     #[test]

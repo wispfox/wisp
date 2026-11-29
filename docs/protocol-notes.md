@@ -110,6 +110,10 @@ What we implement, based on how Discord's API is commonly known to behave:
   Our page runs on `http://127.0.0.1:<port>`. If the key is locked, the
   widget shows a domain error and the login can't finish. We don't make the
   page pretend to be discord.com to get around that.
+  A review on 2026-11-30 pointed out that hCaptcha generally doesn't accept
+  `localhost` or `127.0.0.1` for real site keys, so this is likely to fail.
+  It needs one test against a real captcha before a release; if it fails,
+  the page design has to change (the hostname can't be fixed from here).
 
 `auth::captcha::Page` serves the captcha on 127.0.0.1 under a random secret
 path, only accepts an answer posted with its own `Origin`, has a strict
@@ -145,6 +149,10 @@ gives up.
   tier, any server's emoji anywhere. `available: false` emoji and ones
   limited to roles the user lacks can't be used at all. Sending a server's
   own emoji verified on 2026-11-29.
+- **Unverified:** whether the official client expands a shortcode in the
+  middle of a word. We do, so in `x:x:y` and `1:100:2` the `:x:` and
+  `:100:` become emoji. If Discord requires a space or punctuation before
+  the opening colon, `expand_shortcodes` should too.
 
 ## CDN
 

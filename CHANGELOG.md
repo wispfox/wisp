@@ -33,8 +33,17 @@ All notable changes are listed here. The format follows
 - Theme tokens `colors.divider`, `colors.outline` and `colors.message_hover` (optional)
 - Theme tokens `colors.link`, `colors.mention` and `colors.mention_background` (optional, so existing theme files still work)
 
+### Security
+
+- `wisp-app`: an embed's link opened without the "leaving" confirmation whenever its URL appeared anywhere in the message's raw text, including as the hidden target of a masked link like `[docs.rs](https://evil.example)`. Only links the message shows as plain URLs open without asking now (#6)
+- `wisp-core`, `wisp-app`: the local captcha page handles each connection on its own, so an idle connection (a browser's spare one, or another program's) can't stall it, and it sets `frame-ancestors 'none'`. The GUI checks that the page URL really is `http://127.0.0.1:<port>/` instead of only checking its start (#10)
+
 ### Fixed
 
+- `wisp-app`: typing a `:` after a multi-byte space (no-break or full-width) crashed the app (#5)
+- `wisp-app`: a failed send put the text back into whatever channel was open, even if it was meant for another one, and with two quick sends it could restore the wrong message. Typing while a voice channel was open filled a hidden draft and sent typing indicators. A late reply for older messages grew the list of the channel open at the time. Failed image downloads were never retried; they're retried after a minute now (#7)
+- `wisp-core`: mentions, custom emoji and timestamps stayed raw markup when followed by more than about 512 bytes of non-ASCII text, and `:shortcodes:` inside existing `<:name:id>` markup could get expanded before long non-ASCII text (#8)
+- `wisp-core`: logging out could leave the old Wispcord login in the keyring when removing the new one failed, so the next start was logged in again (#9)
 - `wisp-app`: the message list could panic with "Downcast widget state" after loading older messages or switching channels, because iced's keyed column reuses widget state without checking its type and the list mixed messages with the header line (#3)
 - `wisp-app`: scrolling to the bottom of a channel jumped back to the top, because setting the thin scrollbar dropped the list's bottom anchor (#4). Opening the emoji picker also no longer resets the scroll position
 

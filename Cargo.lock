@@ -6342,6 +6342,7 @@ dependencies = [
  "open",
  "rustls",
  "serde",
+ "serde_json",
  "tokio",
  "toml",
  "tracing",

@@ -156,7 +156,10 @@ pub fn load_messages(http: Http, channel_id: Id, before: Option<Id>) -> Task<Mes
     )
 }
 
-pub fn send_message(http: Http, channel_id: Id, content: String) -> Task<Message> {
+/// Sends `content`. `typed` is what the user typed (before `:shortcodes:`
+/// were expanded), handed back so a failed send can be put back.
+pub fn send_message(http: Http, channel_id: Id, content: String, typed: String) -> Task<Message> {
+    let channel = channel_id.clone();
     Task::perform(
         async move {
             http.send_message(&channel_id, &content)
@@ -164,7 +167,13 @@ pub fn send_message(http: Http, channel_id: Id, content: String) -> Task<Message
                 .map(|_| ())
                 .map_err(|e| e.to_string())
         },
-        |result| Message::Chat(chat::Msg::Sent(result)),
+        move |result| {
+            Message::Chat(chat::Msg::Sent {
+                channel: channel.clone(),
+                typed: typed.clone(),
+                result,
+            })
+        },
     )
 }
 

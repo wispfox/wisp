@@ -97,7 +97,13 @@ pub enum Msg {
     Scrolled(Viewport),
     DraftChanged(String),
     Send,
-    Sent(Result<(), String>),
+    /// A send finished. Carries what the user typed and where, so a failed
+    /// send is put back only into the channel it was meant for (#7).
+    Sent {
+        channel: DiscordId,
+        typed: String,
+        result: Result<(), String>,
+    },
     Tick,
     DismissNotice,
     LinkClicked {
@@ -169,14 +175,14 @@ pub struct Chat {
     guild: Option<DiscordId>,
     channel: Option<DiscordId>,
     draft: String,
-    /// Kept until the send succeeds, so it can be put back on failure.
-    pending: Option<String>,
     shown: usize,
     /// Channels whose latest messages were fetched this session.
     loaded: HashSet<DiscordId>,
     /// Channels where scrolling back reached the first message.
     exhausted: HashSet<DiscordId>,
-    loading_older: bool,
+    /// The channel an older page is being fetched for. One at a time, and it
+    /// survives switching channels so a late reply isn't fetched twice (#7).
+    loading_older: Option<DiscordId>,
     last_page: Option<Instant>,
     /// Channel id to (user id, name, when they started typing).
     typing: HashMap<DiscordId, Vec<(DiscordId, String, Instant)>>,
@@ -218,11 +224,10 @@ impl Chat {
             guild: None,
             channel: None,
             draft: String::new(),
-            pending: None,
             shown: SHOWN_STEP,
             loaded: HashSet::new(),
             exhausted: HashSet::new(),
-            loading_older: false,
+            loading_older: None,
             last_page: None,
             typing: HashMap::new(),
             typing_sent: None,
@@ -301,7 +306,13 @@ impl Chat {
                 Task::none()
             }
             // Typing while nothing has focus goes to the message box.
-            KeyPress::Text(text) if self.store.can_send(&channel) => {
+            KeyPress::Text(text)
+                if self.store.can_send(&channel)
+                    && self
+                        .store
+                        .channel(&channel)
+                        .is_some_and(|c| c.kind.is_text()) =>
+            {
                 self.draft.push_str(&text);
                 self.suggestion = 0;
                 Task::batch([focus_composer(), self.maybe_send_typing()])
@@ -438,8 +449,8 @@ impl Chat {
                 older,
                 result,
             } => {
-                if older {
-                    self.loading_older = false;
+                if older && self.loading_older.as_ref() == Some(&channel_id) {
+                    self.loading_older = None;
                 }
                 match result {
                     Ok(history) => {
@@ -447,7 +458,11 @@ impl Chat {
                             if history.len() < usize::from(PAGE_SIZE) {
                                 self.exhausted.insert(channel_id.clone());
                             }
-                            self.shown += history.len();
+                            // Only grows the list on screen if it's still the one
+                            // that asked.
+                            if self.channel.as_ref() == Some(&channel_id) {
+                                self.shown += history.len();
+                            }
                         }
                         self.store.insert_history(&channel_id, history);
                     }
@@ -467,15 +482,14 @@ impl Chat {
                 self.maybe_send_typing()
             }
             Msg::Send => self.send(),
-            Msg::Sent(Ok(())) => {
-                self.pending = None;
-                Task::none()
-            }
-            Msg::Sent(Err(err)) => {
-                if let Some(content) = self.pending.take() {
-                    if self.draft.is_empty() {
-                        self.draft = content;
-                    }
+            Msg::Sent { result: Ok(()), .. } => Task::none(),
+            Msg::Sent {
+                channel,
+                typed,
+                result: Err(err),
+            } => {
+                if self.channel.as_ref() == Some(&channel) && self.draft.is_empty() {
+                    self.draft = typed;
                 }
                 self.notice = Some(format!("Couldn't send the message: {err}"));
                 Task::none()
@@ -661,11 +675,13 @@ impl Chat {
             revealed: &self.revealed,
         };
         let parse = |key: String, source: &str| self.parsed_text(key, source);
+        let blocks = self.parsed(message);
+        let visible_links = markdown::visible_links(&blocks);
         let ctx = embed::Context {
             rich: &rich,
             images: &self.images,
             parse: &parse,
-            content: &message.content,
+            visible_links: &visible_links,
         };
         let mut col = Column::new().spacing(8).width(Fill).push(text);
         for (index, e) in visible {
@@ -802,7 +818,6 @@ impl Chat {
         self.channel = Some(id.clone());
         self.shown = SHOWN_STEP;
         self.picker.open = false;
-        self.loading_older = false;
         let is_text = self.store.channel(&id).is_some_and(|c| c.kind.is_text());
         let mut tasks = vec![scroll_to_newest()];
         // Like Discord, an open channel always has the message box focused.
@@ -838,7 +853,7 @@ impl Chat {
             self.shown = (self.shown + SHOWN_STEP).min(cached);
             return Task::none();
         }
-        if self.loading_older
+        if self.loading_older.is_some()
             || self.exhausted.contains(&channel)
             || !self.loaded.contains(&channel)
         {
@@ -847,7 +862,7 @@ impl Chat {
         let Some(oldest) = self.store.oldest_message_id(&channel).map(str::to_owned) else {
             return Task::none();
         };
-        self.loading_older = true;
+        self.loading_older = Some(channel.clone());
         self.last_page = Some(Instant::now());
         tasks::load_messages(self.http.clone(), channel, Some(oldest))
     }
@@ -896,10 +911,8 @@ impl Chat {
         }
         self.draft.clear();
         self.typing_sent = None;
-        // What the user typed, to put back if sending fails.
-        self.pending = Some(typed);
         Task::batch([
-            tasks::send_message(self.http.clone(), channel, content),
+            tasks::send_message(self.http.clone(), channel, content, typed),
             scroll_to_newest(),
         ])
     }
@@ -1526,7 +1539,7 @@ impl Chat {
                     .padding([16, 16])
                     .into(),
                 )
-            } else if self.loading_older {
+            } else if self.loading_older.as_ref() == Some(&channel.id) {
                 Some(
                     container(text("Loading older messages...").color(c.text_muted))
                         .padding([16, 16])
@@ -2185,6 +2198,63 @@ mod tests {
         assert!(parse_time("2025-01-31T18:04:12.345000+00:00").is_some());
         assert!(parse_time("2025-01-31T18:04:12+00:00").is_some());
         assert!(parse_time("not a time").is_none());
+    }
+
+    /// A chat screen that never connects: `start`'s connection task is only
+    /// built, not run.
+    fn chat() -> Chat {
+        let user: User =
+            serde_json::from_value(serde_json::json!({"id": "1", "username": "me"})).unwrap();
+        let session = tasks::Session {
+            token: wisp_core::auth::Token::new("not-a-real-token"),
+            user,
+        };
+        Chat::start(session).0
+    }
+
+    fn message(id: &str, channel: &str) -> ChatMessage {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "channel_id": channel, "content": "hi",
+            "timestamp": "2025-01-01T00:00:00+00:00",
+            "author": {"id": "5", "username": "friend"}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn failed_sends_go_back_only_where_they_came_from() {
+        let mut chat = chat();
+        chat.channel = Some("public".into());
+        // Sent in a DM, failed after switching to #public (#7).
+        let _ = chat.handle(Msg::Sent {
+            channel: "dm".into(),
+            typed: "secret".into(),
+            result: Err("network".into()),
+        });
+        assert_eq!(chat.draft, "");
+        let _ = chat.handle(Msg::Sent {
+            channel: "public".into(),
+            typed: "hello".into(),
+            result: Err("network".into()),
+        });
+        assert_eq!(chat.draft, "hello");
+    }
+
+    #[test]
+    fn late_older_pages_dont_grow_another_channel() {
+        let mut chat = chat();
+        chat.channel = Some("b".into());
+        chat.loading_older = Some("a".into());
+        let history = (0..10)
+            .map(|i| message(&format!("{}", 100 + i), "a"))
+            .collect();
+        let _ = chat.handle(Msg::History {
+            channel_id: "a".into(),
+            older: true,
+            result: Ok(history),
+        });
+        assert_eq!(chat.shown, SHOWN_STEP, "b's list keeps its size");
+        assert_eq!(chat.loading_older, None);
     }
 
     #[test]

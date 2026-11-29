@@ -294,6 +294,9 @@ client's traffic and existing projects.
 - How closely to mimic the official client's identify properties and headers
 - Why does pasting a token force a global logout? Does a QR-issued token avoid it?
 - Answered: the remote-auth ticket exchange does ask for a captcha after several logins in a row (see docs/protocol-notes.md). Showing it is planned for 0.5.0.
+- Does Discord's hCaptcha site key work on our `127.0.0.1` captcha page? hCaptcha generally refuses `localhost` for real site keys, so captcha login may need a different design. Needs one test with a real captcha before 0.4.0
+- Does the official client expand `:shortcodes:` in the middle of a word (`x:x:y`)? We do; see docs/protocol-notes.md
+- Should images be refused above a pixel limit before decoding? Only matters if Discord's proxy ever returns an unresized huge image
 - How much of the undocumented user-only API we actually need for MVP
 - Push-to-talk on Wayland: is the GlobalShortcuts portal good enough on your desktop, or is voice activity the default there?
 - Is there a Rust DAVE implementation mature enough to use, or do we bind libdave?

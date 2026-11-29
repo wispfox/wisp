@@ -115,7 +115,9 @@ fn literal_len(rest: &str) -> Option<usize> {
         return Some(rest.find(char::is_whitespace).unwrap_or(rest.len()));
     }
     if rest.starts_with('<') {
-        let end = rest.get(..rest.len().min(128))?.find('>')?;
+        // Byte search, not a slice at 128, which could fail inside a
+        // multi-byte character and let the `:name:` inside get expanded (#8).
+        let end = rest.bytes().take(128).position(|b| b == b'>')?;
         let inner = &rest[1..end];
         return (!inner.is_empty() && !inner.contains(char::is_whitespace)).then_some(end + 1);
     }
@@ -203,6 +205,14 @@ mod tests {
     use super::*;
 
     const SOB: &str = "\u{1F62D}";
+
+    #[test]
+    fn custom_emoji_markup_survives_long_non_ascii_text() {
+        // Byte 128 used to land inside a character, so the markup wasn't
+        // copied as-is and its `:sob:` got expanded (#8).
+        let input = format!("<:sob:123> {}", "\u{e9}".repeat(100));
+        assert_eq!(expand_shortcodes(&input, |_| None), input);
+    }
     const THUMBS_UP_MEDIUM: &str = "\u{1F44D}\u{1F3FD}";
     const FAMILY: &str = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
 

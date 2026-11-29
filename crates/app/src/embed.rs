@@ -112,8 +112,9 @@ pub struct Context<'a, 'b> {
     pub images: &'b Images,
     /// Parses embed markdown, cached under the given key.
     pub parse: &'b dyn Fn(String, &str) -> Rc<Vec<Block>>,
-    /// The message's own text: links that appear in it aren't "masked".
-    pub content: &'b str,
+    /// Links the message shows as plain URLs (see
+    /// `markdown::visible_links`). Only these open without asking first.
+    pub visible_links: &'b [&'b str],
 }
 
 pub fn view<'a>(embed: &Embed, index: usize, ctx: &Context<'_, '_>) -> Element<'a, Message> {
@@ -318,14 +319,20 @@ fn link_or_text<'a>(
     }
 }
 
+/// Whether opening `url` from an embed should ask first.
+fn needs_confirmation(url: &str, visible_links: &[&str]) -> bool {
+    !visible_links.contains(&url)
+}
+
 fn open(url: &str, ctx: &Context<'_, '_>) -> Message {
     Message::Chat(Msg::LinkClicked {
         message_id: ctx.rich.message_id.to_owned(),
         link: rich::Link::Url {
             url: url.to_owned(),
-            // A link that's in the message text was already visible; one
-            // that only comes from the embed could point anywhere.
-            masked: !ctx.content.contains(url),
+            // A link the message showed as a plain URL was already visible;
+            // anything else could point anywhere, even one hidden behind a
+            // masked link's label in the message (#6).
+            masked: needs_confirmation(url, ctx.visible_links),
         },
     })
 }
@@ -403,6 +410,19 @@ mod tests {
         let media = media(&embed);
         assert_eq!(media.urls().count(), 0);
         assert!(!is_visible(&embed, &media));
+    }
+
+    #[test]
+    fn hidden_links_still_ask_first() {
+        use wisp_core::markdown;
+        let evil = "https://evil.example/login";
+        // The URL is in the raw text, but only as a masked link's target (#6).
+        let blocks = markdown::parse(&format!("[docs.rs]({evil})"));
+        assert!(needs_confirmation(evil, &markdown::visible_links(&blocks)));
+        let blocks = markdown::parse(&format!("look: {evil}"));
+        assert!(!needs_confirmation(evil, &markdown::visible_links(&blocks)));
+        let blocks = markdown::parse(&format!("`{evil}`"));
+        assert!(needs_confirmation(evil, &markdown::visible_links(&blocks)));
     }
 
     #[test]

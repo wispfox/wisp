@@ -11,6 +11,7 @@
 //! and only accepts one answer posted by itself (checked with the `Origin`
 //! header). Its Content-Security-Policy only allows hCaptcha's scripts.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use rand::RngCore;
@@ -18,6 +19,7 @@ use reqwest::RequestBuilder;
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::task::JoinSet;
 use tokio::time::{timeout, Instant};
 
 use crate::{Error, Result};
@@ -30,6 +32,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HEAD: usize = 16 * 1024;
 /// hCaptcha response tokens are a few kilobytes at most.
 const MAX_BODY: usize = 16 * 1024;
+/// Connections handled at the same time. A browser needs two or three.
+const MAX_CONNECTIONS: usize = 16;
 
 /// What Discord sent along with "captcha required".
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,11 +116,17 @@ impl Solution {
 /// A local page showing one captcha.
 pub struct Page {
     listener: TcpListener,
+    site: Arc<Site>,
+    challenge: Challenge,
+}
+
+/// What every connection to the page needs, shared between the tasks that
+/// handle them.
+struct Site {
     secret: String,
     origin: String,
     html: String,
     nonce: String,
-    challenge: Challenge,
 }
 
 impl Page {
@@ -140,35 +150,60 @@ impl Page {
         let nonce = random_hex();
         Ok(Self {
             listener,
-            origin: format!("http://127.0.0.1:{port}"),
-            html: page_html(challenge, &nonce),
-            nonce,
-            secret,
+            site: Arc::new(Site {
+                origin: format!("http://127.0.0.1:{port}"),
+                html: page_html(challenge, &nonce),
+                nonce,
+                secret,
+            }),
             challenge: challenge.clone(),
         })
     }
 
     pub fn url(&self) -> String {
-        format!("{}/{}/", self.origin, self.secret)
+        format!("{}/{}/", self.site.origin, self.site.secret)
     }
 
     /// Serves the page until the captcha is solved. Returns `None` after 10
     /// minutes without an answer.
+    ///
+    /// Each connection gets its own task: browsers often open a spare
+    /// connection and send nothing on it, and handling them one at a time let
+    /// that stall the real request for the whole request timeout (#10).
     pub async fn wait(self) -> Option<Solution> {
         let deadline = Instant::now() + PAGE_TIMEOUT;
+        let mut connections = JoinSet::new();
         loop {
-            let accepted = tokio::time::timeout_at(deadline, self.listener.accept()).await;
-            let Ok(Ok((stream, _))) = accepted else {
-                return None;
-            };
-            match timeout(REQUEST_TIMEOUT, self.handle(stream)).await {
-                Ok(Some(key)) => return Some(self.challenge.solved_with(key)),
-                Ok(None) => {}
-                Err(_) => tracing::debug!("captcha page request timed out"),
+            tokio::select! {
+                accepted = tokio::time::timeout_at(deadline, self.listener.accept()) => {
+                    let Ok(Ok((stream, _))) = accepted else {
+                        return None;
+                    };
+                    // A local program opening connections in a loop can't
+                    // pile up tasks.
+                    if connections.len() >= MAX_CONNECTIONS {
+                        continue;
+                    }
+                    let site = Arc::clone(&self.site);
+                    connections.spawn(async move {
+                        let handled = timeout(REQUEST_TIMEOUT, site.handle(stream)).await;
+                        if handled.is_err() {
+                            tracing::debug!("captcha page request timed out");
+                        }
+                        handled.ok().flatten()
+                    });
+                }
+                Some(done) = connections.join_next() => {
+                    if let Ok(Some(key)) = done {
+                        return Some(self.challenge.solved_with(key));
+                    }
+                }
             }
         }
     }
+}
 
+impl Site {
     /// Answers one request. Returns the captcha key if this was the answer.
     async fn handle(&self, mut stream: TcpStream) -> Option<String> {
         let request = read_request(&mut stream).await?;
@@ -192,8 +227,11 @@ impl Page {
             _ => ("404 Not Found", None, None),
         };
         let body = body.unwrap_or("");
+        // `frame-ancestors` isn't covered by `default-src`; without it another
+        // site could frame the page (it would still need the secret path).
         let csp = format!(
             "default-src 'none'; \
+             frame-ancestors 'none'; \
              script-src 'nonce-{nonce}' https://hcaptcha.com https://*.hcaptcha.com; \
              frame-src https://hcaptcha.com https://*.hcaptcha.com; \
              style-src 'unsafe-inline' https://hcaptcha.com https://*.hcaptcha.com; \
@@ -426,10 +464,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_idle_connection_doesnt_stall_the_page() {
+        let page = Page::open(&challenge()).await.unwrap();
+        let origin = page.site.origin.clone();
+        let secret = page.site.secret.clone();
+        let _waiting = tokio::spawn(page.wait());
+
+        // Like a browser's spare connection: opened first, never used (#10).
+        let _idle = TcpStream::connect(origin.trim_start_matches("http://"))
+            .await
+            .unwrap();
+        let get = tokio::time::timeout(
+            Duration::from_secs(2),
+            send(&origin, format!("GET /{secret}/ HTTP/1.1\r\n\r\n")),
+        )
+        .await
+        .expect("answered while the idle connection is still open");
+        assert!(get.starts_with("HTTP/1.1 200"));
+        assert!(get.contains("frame-ancestors 'none'"));
+    }
+
+    #[tokio::test]
     async fn serves_page_and_accepts_one_answer() {
         let page = Page::open(&challenge()).await.unwrap();
-        let origin = page.origin.clone();
-        let secret = page.secret.clone();
+        let origin = page.site.origin.clone();
+        let secret = page.site.secret.clone();
         let waiting = tokio::spawn(page.wait());
 
         let get = send(

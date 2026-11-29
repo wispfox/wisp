@@ -2,6 +2,7 @@
 //! dozens of CDN requests at once.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::{Duration, Instant};
 
 use iced::widget::image::Handle;
 use iced::Task;
@@ -18,6 +19,10 @@ const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 /// Queued URLs beyond this are dropped; whatever is still on screen gets
 /// queued again on the next update.
 const MAX_QUEUED: usize = 500;
+/// How long a failed download waits before it may be tried again. Long enough
+/// not to hammer the CDN with broken URLs, short enough that a network blip
+/// doesn't leave avatars blank until restart (#7).
+const RETRY_AFTER: Duration = Duration::from_secs(60);
 
 pub struct Images {
     cdn: Cdn,
@@ -27,8 +32,8 @@ pub struct Images {
     bytes: usize,
     queue: VecDeque<String>,
     in_flight: HashSet<String>,
-    /// URLs that failed this session, so they aren't retried in a loop.
-    failed: HashSet<String>,
+    /// URLs that failed, and when, so they aren't retried in a loop.
+    failed: HashMap<String, Instant>,
 }
 
 impl Images {
@@ -40,7 +45,7 @@ impl Images {
             bytes: 0,
             queue: VecDeque::new(),
             in_flight: HashSet::new(),
-            failed: HashSet::new(),
+            failed: HashMap::new(),
         }
     }
 
@@ -52,7 +57,10 @@ impl Images {
     pub fn want(&mut self, url: String) {
         if self.cache.contains_key(&url)
             || self.in_flight.contains(&url)
-            || self.failed.contains(&url)
+            || self
+                .failed
+                .get(&url)
+                .is_some_and(|at| at.elapsed() < RETRY_AFTER)
             || self.queue.len() >= MAX_QUEUED
             || self.queue.contains(&url)
         {
@@ -85,6 +93,7 @@ impl Images {
         self.in_flight.remove(&url);
         match result {
             Ok(bytes) => {
+                self.failed.remove(&url);
                 let size = bytes.len();
                 self.bytes += size;
                 self.cache
@@ -94,7 +103,7 @@ impl Images {
             }
             Err(err) => {
                 tracing::debug!(%url, %err, "image failed to load");
-                self.failed.insert(url);
+                self.failed.insert(url, Instant::now());
             }
         }
     }
@@ -128,13 +137,20 @@ mod tests {
     }
 
     #[test]
-    fn failed_urls_are_not_retried() {
+    fn failed_urls_wait_before_a_retry() {
         let mut images = images();
         let url = "https://cdn.discordapp.com/a.png".to_owned();
         images.in_flight.insert(url.clone());
-        images.loaded(url.clone(), Err("404".into()));
-        images.want(url);
-        assert!(images.queue.is_empty());
+        images.loaded(url.clone(), Err("timed out".into()));
+        images.want(url.clone());
+        assert!(images.queue.is_empty(), "not straight away");
+
+        let long_ago = Instant::now().checked_sub(RETRY_AFTER + Duration::from_secs(1));
+        if let Some(long_ago) = long_ago {
+            images.failed.insert(url.clone(), long_ago);
+            images.want(url);
+            assert_eq!(images.queue.len(), 1, "but later");
+        }
     }
 
     #[test]
