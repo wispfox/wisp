@@ -16,15 +16,16 @@ wisp-core = { path = "crates/core" }
 anyhow = "1"
 base64 = "0.22"
 directories = "6"
+emojis = "0.9"
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-iced = { version = "0.14", features = ["tokio", "qr_code"] }
+iced = { version = "0.14", features = ["tokio", "qr_code", "image"] }
 jiff = "0.2"
 keyring = { version = "3", features = ["windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 open = "5"
 qrcode = { version = "0.14", default-features = false }
 rand = "0.8"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 rpassword = "7"
 rsa = { version = "0.9", features = ["sha2"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -37,6 +38,7 @@ tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync",
 tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unicode-segmentation = "1"
 
 # RSA key generation for QR login takes seconds in unoptimized builds.
 [profile.dev.package."*"]

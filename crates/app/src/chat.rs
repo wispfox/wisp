@@ -8,25 +8,30 @@ use std::time::{Duration, Instant};
 
 use iced::font::Weight;
 use iced::task::{self, Task};
+use iced::widget::image::Handle;
 use iced::widget::operation::RelativeOffset;
 use iced::widget::scrollable::Viewport;
 use iced::widget::tooltip::Position;
 use iced::widget::{
-    button, center, column, container, keyed_column, operation, row, scrollable, text, text_input,
-    tooltip, Column, Id, Space,
+    button, center, column, container, image, keyed_column, operation, row, scrollable, text,
+    text_input, tooltip, Column, Id, Space,
 };
 use iced::{Center, Element, Fill, Font, Subscription};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
+use wisp_core::cdn::{self, Cdn};
 use wisp_core::gateway::{Event, GatewayHandle};
 use wisp_core::http::Http;
-use wisp_core::markdown::{self, Block};
-use wisp_core::model::{Channel, ChannelKind, Id as DiscordId, Message as ChatMessage, User};
+use wisp_core::markdown::{self, Block, SpanKind};
+use wisp_core::model::{
+    Attachment, Channel, ChannelKind, Id as DiscordId, Message as ChatMessage, User,
+};
 use wisp_core::store::Store;
 use wisp_core::text::clean;
 use wisp_core::Error;
 
 use crate::app::Message;
+use crate::images::Images;
 use crate::rich;
 use crate::tasks::{self, Session, PAGE_SIZE};
 use crate::theme::{self, Tokens};
@@ -34,6 +39,18 @@ use crate::theme::{self, Tokens};
 /// Messages rendered at once. Scrolling to the top shows more, so long
 /// channels don't lay out thousands of messages.
 const SHOWN_STEP: usize = 50;
+/// Avatar size on screen, and the size fetched (sharper on high-DPI screens).
+const AVATAR: f32 = 40.0;
+const AVATAR_FETCH: u16 = 80;
+/// Fetch sizes for server icons, reaction emoji and emoji-only messages.
+const ICON_FETCH: u16 = 96;
+const EMOJI_SIZE: u16 = 32;
+const JUMBO_EMOJI: u16 = 96;
+/// Text size for normal emoji in emoji-only messages, about as big as the
+/// 48 px custom emoji.
+const JUMBO_TEXT: f32 = 40.0;
+/// Discord shows emoji-only messages big up to this many emoji.
+const MAX_JUMBO: usize = 27;
 /// How close to the top (in pixels) counts as "scrolled to the top".
 const LOAD_MORE_MARGIN: f32 = 120.0;
 /// Discord shows typing for about 10 seconds after the last TYPING_START.
@@ -84,6 +101,10 @@ pub enum Msg {
     },
     OpenConfirmedLink,
     CancelLink,
+    ImageLoaded {
+        url: String,
+        result: Result<Vec<u8>, String>,
+    },
     Logout,
 }
 
@@ -133,6 +154,7 @@ pub struct Chat {
     /// Parsed markdown per message id, with the content it was parsed from.
     /// `view` only gets `&self`, hence the `RefCell`.
     markdown: MarkdownCache,
+    images: Images,
 }
 
 impl Chat {
@@ -163,6 +185,9 @@ impl Chat {
             confirm_link: None,
             revealed: HashSet::new(),
             markdown: RefCell::new(HashMap::new()),
+            // Only fails if the TLS backend can't start, and Http::new above
+            // already started the same one.
+            images: Images::new(Cdn::new().expect("TLS was already initialised")),
         };
         (chat, task)
     }
@@ -180,7 +205,21 @@ impl Chat {
     }
 
     pub fn update(&mut self, msg: Msg) -> Outcome {
+        match self.handle(msg) {
+            Outcome::Task(task) => {
+                self.want_images();
+                Outcome::Task(Task::batch([task, self.images.pump()]))
+            }
+            leave => leave,
+        }
+    }
+
+    fn handle(&mut self, msg: Msg) -> Outcome {
         let task = match msg {
+            Msg::ImageLoaded { url, result } => {
+                self.images.loaded(url, result);
+                Task::none()
+            }
             Msg::GatewayStarted(handle) => {
                 self.gateway = Some(handle);
                 Task::none()
@@ -312,6 +351,65 @@ impl Chat {
     }
 
     /// The message text as rendered markdown, parsing it only when it changed.
+    /// A message's parsed markdown, from the cache unless the content changed.
+    fn parsed(&self, message: &ChatMessage) -> Rc<Vec<Block>> {
+        let mut cache = self.markdown.borrow_mut();
+        match cache.get(&message.id) {
+            Some((content, blocks)) if *content == message.content => Rc::clone(blocks),
+            _ => {
+                if cache.len() > MARKDOWN_CACHE_LIMIT {
+                    cache.clear();
+                }
+                let blocks = Rc::new(markdown::parse(&clean(&message.content)));
+                cache.insert(
+                    message.id.clone(),
+                    (message.content.clone(), Rc::clone(&blocks)),
+                );
+                blocks
+            }
+        }
+    }
+
+    /// Queues every image the current screen shows, newest messages first so
+    /// what's on screen loads before what's scrolled away.
+    fn want_images(&mut self) {
+        let mut urls = Vec::new();
+        if let Some(channel) = self.channel.as_deref() {
+            let all: Vec<&ChatMessage> = self.store.messages(channel).collect();
+            let start = all.len().saturating_sub(self.shown);
+            for message in all[start..].iter().rev() {
+                urls.push(cdn::avatar_url(&message.author, AVATAR_FETCH));
+                urls.extend(message.attachments.iter().filter_map(cdn::preview_url));
+                urls.extend(
+                    message
+                        .reactions
+                        .iter()
+                        .filter_map(|r| cdn::emoji_url(r.emoji.id.as_deref()?, EMOJI_SIZE)),
+                );
+                if message.content.contains(':') {
+                    if let Some(emoji) = jumbo_emoji(&self.parsed(message)) {
+                        urls.extend(emoji.iter().filter_map(|item| match item {
+                            Jumbo::Custom { id, .. } => cdn::emoji_url(id, JUMBO_EMOJI),
+                            Jumbo::Unicode(_) => None,
+                        }));
+                    }
+                }
+            }
+        }
+        for guild in self.store.guilds() {
+            if let Some(url) = guild
+                .icon
+                .as_deref()
+                .and_then(|hash| cdn::guild_icon_url(&guild.id, hash, ICON_FETCH))
+            {
+                urls.push(url);
+            }
+        }
+        for url in urls {
+            self.images.want(url);
+        }
+    }
+
     fn message_body<'a>(
         &self,
         message: &ChatMessage,
@@ -321,23 +419,30 @@ impl Chat {
         if message.content.is_empty() {
             return None;
         }
-        let blocks = {
-            let mut cache = self.markdown.borrow_mut();
-            match cache.get(&message.id) {
-                Some((content, blocks)) if *content == message.content => Rc::clone(blocks),
-                _ => {
-                    if cache.len() > MARKDOWN_CACHE_LIMIT {
-                        cache.clear();
+        let blocks = self.parsed(message);
+        if let Some(emoji) = jumbo_emoji(&blocks) {
+            // Emoji-only messages show big emoji, like Discord does.
+            let mut row = row![].spacing(4).align_y(Center);
+            for item in emoji {
+                row = row.push(match item {
+                    Jumbo::Unicode(emoji) => Element::from(text(emoji).size(JUMBO_TEXT)),
+                    Jumbo::Custom { id, name } => {
+                        let picture = cdn::emoji_url(&id, JUMBO_EMOJI)
+                            .and_then(|url| self.images.get(&url).cloned());
+                        match picture {
+                            Some(handle) => Element::from(image(handle).width(48).height(48)),
+                            None => container(
+                                text(format!(":{}:", clean(&name))).color(tokens.colors.text_muted),
+                            )
+                            .height(48)
+                            .align_y(Center)
+                            .into(),
+                        }
                     }
-                    let blocks = Rc::new(markdown::parse(&clean(&message.content)));
-                    cache.insert(
-                        message.id.clone(),
-                        (message.content.clone(), Rc::clone(&blocks)),
-                    );
-                    blocks
-                }
+                });
             }
-        };
+            return Some(row.into());
+        }
         let ctx = rich::Context {
             store: &self.store,
             tokens,
@@ -531,9 +636,27 @@ impl Chat {
     fn server_rail<'a>(&'a self, tokens: &'a Tokens) -> Element<'a, Message> {
         let c = tokens.colors;
         let s = tokens.shape;
-        let icon = |label: String, name: String, selected: bool, on_press: Msg| {
+        let icon = |label: String,
+                    picture: Option<Handle>,
+                    name: String,
+                    selected: bool,
+                    on_press: Msg| {
+            let face: Element<'a, Message> = match picture {
+                // Round normally, rounded square when selected, like the
+                // initials buttons.
+                Some(handle) => image(handle)
+                    .width(s.server_icon)
+                    .height(s.server_icon)
+                    .border_radius(if selected {
+                        s.radius * 2.0
+                    } else {
+                        s.server_icon / 2.0
+                    })
+                    .into(),
+                None => center(text(label).size(tokens.text.small).font(BOLD)).into(),
+            };
             tooltip(
-                button(center(text(label).size(tokens.text.small).font(BOLD)))
+                button(face)
                     .width(s.server_icon)
                     .height(s.server_icon)
                     .padding(0)
@@ -553,6 +676,7 @@ impl Chat {
             .width(Fill);
         rail = rail.push(icon(
             "DM".into(),
+            None,
             "Direct Messages".into(),
             self.guild.is_none(),
             Msg::SelectHome,
@@ -563,8 +687,14 @@ impl Chat {
         );
         for guild in self.store.guilds() {
             let name = clean(&guild.name).into_owned();
+            let picture = guild
+                .icon
+                .as_deref()
+                .and_then(|hash| cdn::guild_icon_url(&guild.id, hash, ICON_FETCH))
+                .and_then(|url| self.images.get(&url).cloned());
             rail = rail.push(icon(
                 initials(&name),
+                picture,
                 name,
                 self.guild.as_deref() == Some(guild.id.as_str()),
                 Msg::SelectGuild(guild.id.clone()),
@@ -938,7 +1068,10 @@ impl Chat {
         for message in &all[start..] {
             let key = message.id.parse().unwrap_or(HEADER_KEY);
             let body = self.message_body(message, channel.guild_id.as_deref(), tokens);
-            list = list.push(key, message_view(message, previous, body, tokens));
+            list = list.push(
+                key,
+                message_view(message, previous, body, &self.images, tokens),
+            );
             previous = Some(message);
         }
 
@@ -995,6 +1128,7 @@ fn message_view<'a>(
     message: &'a ChatMessage,
     previous: Option<&ChatMessage>,
     body: Option<Element<'a, Message>>,
+    images: &Images,
     tokens: &'a Tokens,
 ) -> Element<'a, Message> {
     let c = tokens.colors;
@@ -1003,7 +1137,7 @@ fn message_view<'a>(
         p.author.id == message.author.id && close_in_time(&p.timestamp, &message.timestamp)
     });
 
-    let mut col = Column::new().spacing(2);
+    let mut col = Column::new().spacing(2).width(Fill);
     if !grouped {
         col = col.push(
             row![
@@ -1029,23 +1163,31 @@ fn message_view<'a>(
         );
     }
     for attachment in &message.attachments {
-        col = col.push(
-            text(format!("Attachment: {}", clean(&attachment.filename)))
-                .size(tokens.text.small)
-                .color(c.accent),
-        );
+        col = col.push(attachment_view(attachment, &message.id, images, tokens));
     }
     if !message.reactions.is_empty() {
         let mut reactions = row![].spacing(4);
         for reaction in &message.reactions {
+            let emoji: Element<'a, Message> = match reaction
+                .emoji
+                .id
+                .as_deref()
+                .and_then(|id| cdn::emoji_url(id, EMOJI_SIZE))
+                .and_then(|url| images.get(&url).cloned())
+            {
+                Some(handle) => image(handle).width(16).height(16).into(),
+                None => text(clean(reaction.emoji.label()).into_owned())
+                    .size(tokens.text.small)
+                    .into(),
+            };
             reactions = reactions.push(
                 container(
-                    text(format!(
-                        "{} {}",
-                        clean(reaction.emoji.label()),
-                        reaction.count
-                    ))
-                    .size(tokens.text.small),
+                    row![
+                        emoji,
+                        text(reaction.count.to_string()).size(tokens.text.small)
+                    ]
+                    .spacing(4)
+                    .align_y(Center),
                 )
                 .padding([2, 8])
                 .style(theme::rounded_panel(
@@ -1058,13 +1200,105 @@ fn message_view<'a>(
         col = col.push(reactions);
     }
 
-    container(col)
+    // Grouped messages line up with the text of the first one.
+    let side: Element<'a, Message> = if grouped {
+        Space::new().width(AVATAR).into()
+    } else {
+        avatar(&message.author, images, tokens)
+    };
+    container(row![side, col].spacing(12))
         .padding(iced::Padding {
             top: if grouped { 0.0 } else { 12.0 },
             ..iced::Padding::ZERO
         })
         .width(Fill)
         .into()
+}
+
+fn avatar<'a>(user: &User, images: &Images, tokens: &'a Tokens) -> Element<'a, Message> {
+    let c = tokens.colors;
+    match images.get(&cdn::avatar_url(user, AVATAR_FETCH)) {
+        Some(handle) => image(handle.clone())
+            .width(AVATAR)
+            .height(AVATAR)
+            .border_radius(AVATAR / 2.0)
+            .into(),
+        // Same size as the real thing, so nothing moves when it loads.
+        None => container(Space::new().width(AVATAR).height(AVATAR))
+            .style(theme::rounded_panel(c.input, c.text, AVATAR / 2.0))
+            .into(),
+    }
+}
+
+fn attachment_view<'a>(
+    attachment: &Attachment,
+    message_id: &str,
+    images: &Images,
+    tokens: &'a Tokens,
+) -> Element<'a, Message> {
+    let c = tokens.colors;
+    let open = Message::Chat(Msg::LinkClicked {
+        message_id: message_id.to_owned(),
+        link: rich::Link::Url {
+            url: attachment.url.clone(),
+            masked: false,
+        },
+    });
+    if let (true, Some(url), Some(w), Some(h)) = (
+        cdn::is_image(attachment),
+        cdn::preview_url(attachment),
+        attachment.width,
+        attachment.height,
+    ) {
+        let (width, height) = cdn::preview_size(w, h);
+        // The size is known from the message, so the space is reserved before
+        // the image arrives and the list doesn't jump.
+        let (width, height) = (width as f32, height as f32);
+        let preview: Element<'a, Message> = match images.get(&url) {
+            Some(handle) => image(handle.clone())
+                .width(width)
+                .height(height)
+                .border_radius(tokens.shape.radius / 2.0)
+                .into(),
+            None => container(Space::new().width(width).height(height))
+                .style(theme::rounded_panel(
+                    c.rail,
+                    c.text_muted,
+                    tokens.shape.radius / 2.0,
+                ))
+                .into(),
+        };
+        return button(preview)
+            .padding(0)
+            .style(theme::link_button(c))
+            .on_press(open)
+            .into();
+    }
+    button(
+        text(format!(
+            "{} ({})",
+            clean(&attachment.filename),
+            format_size(attachment.size)
+        ))
+        .size(tokens.text.small),
+    )
+    .padding([6, 10])
+    .style(theme::nav_button(c, tokens.shape.radius / 2.0, false))
+    .on_press(open)
+    .into()
+}
+
+fn format_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    // Precision loss only matters past 2^53 bytes.
+    let bytes = bytes as f64;
+    if bytes < KB {
+        format!("{bytes} B")
+    } else if bytes < KB * KB {
+        format!("{:.1} KB", bytes / KB)
+    } else {
+        format!("{:.1} MB", bytes / (KB * KB))
+    }
 }
 
 /// Jumps to the newest message. The list is anchored to the bottom, and iced
@@ -1099,6 +1333,40 @@ fn format_time(time: Zoned) -> String {
     } else {
         time.strftime("%Y-%m-%d %H:%M").to_string()
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Jumbo {
+    Custom { id: DiscordId, name: String },
+    Unicode(String),
+}
+
+/// The emoji of a message that is nothing but emoji (custom or normal) and
+/// spaces. Discord shows those big; anything else renders as text.
+fn jumbo_emoji(blocks: &[Block]) -> Option<Vec<Jumbo>> {
+    let [Block::Text(spans)] = blocks else {
+        return None;
+    };
+    let mut emoji = Vec::new();
+    for span in spans {
+        // Emoji in code or behind a spoiler aren't enlarged.
+        if span.style.code || span.style.spoiler.is_some() {
+            return None;
+        }
+        match &span.kind {
+            SpanKind::Emoji { id, name, .. } => emoji.push(Jumbo::Custom {
+                id: id.clone(),
+                name: name.clone(),
+            }),
+            SpanKind::Text => emoji.extend(
+                wisp_core::emoji::only_emoji(&span.text)?
+                    .into_iter()
+                    .map(|e| Jumbo::Unicode(e.to_owned())),
+            ),
+            _ => return None,
+        }
+    }
+    (!emoji.is_empty() && emoji.len() <= MAX_JUMBO).then_some(emoji)
 }
 
 /// Up to three letters for a server icon, like Discord does for servers
@@ -1149,6 +1417,49 @@ mod tests {
         assert!(close_in_time(base, "2025-01-31T18:06:59.000000+00:00"));
         assert!(!close_in_time(base, "2025-01-31T18:07:00.000000+00:00"));
         assert!(!close_in_time(base, "garbage"));
+    }
+
+    #[test]
+    fn emoji_only_messages_are_jumbo() {
+        let custom = |id: &str, name: &str| Jumbo::Custom {
+            id: id.into(),
+            name: name.into(),
+        };
+        let only = markdown::parse("<:blob:1> <a:wave:2>");
+        assert_eq!(
+            jumbo_emoji(&only).unwrap(),
+            [custom("1", "blob"), custom("2", "wave")]
+        );
+        let sob = "\u{1F62D}";
+        assert_eq!(
+            jumbo_emoji(&markdown::parse(sob)).unwrap(),
+            [Jumbo::Unicode(sob.into())]
+        );
+        assert_eq!(
+            jumbo_emoji(&markdown::parse(&format!("{sob} <:blob:1>"))).unwrap(),
+            [Jumbo::Unicode(sob.into()), custom("1", "blob")]
+        );
+        for not_jumbo in [
+            format!("hi {sob}"),
+            format!("`{sob}`"),
+            format!("||{sob}||"),
+        ] {
+            assert!(
+                jumbo_emoji(&markdown::parse(&not_jumbo)).is_none(),
+                "{not_jumbo:?}"
+            );
+        }
+        assert!(jumbo_emoji(&markdown::parse("hi <:blob:1>")).is_none());
+        assert!(jumbo_emoji(&markdown::parse("**<:blob:1>** plain")).is_none());
+        let too_many = "<:a:1>".repeat(MAX_JUMBO + 1);
+        assert!(jumbo_emoji(&markdown::parse(&too_many)).is_none());
+    }
+
+    #[test]
+    fn file_sizes() {
+        assert_eq!(format_size(512), "512 B");
+        assert_eq!(format_size(1536), "1.5 KB");
+        assert_eq!(format_size(5 * 1024 * 1024), "5.0 MB");
     }
 
     #[test]

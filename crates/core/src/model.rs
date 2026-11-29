@@ -213,6 +213,8 @@ pub struct Guild {
     #[serde(default)]
     owner_id: Option<Id>,
     #[serde(default)]
+    icon: Option<String>,
+    #[serde(default)]
     pub channels: Vec<Channel>,
     #[serde(default)]
     pub roles: Vec<Role>,
@@ -230,6 +232,8 @@ struct GuildProperties {
     name: Option<String>,
     #[serde(default)]
     owner_id: Option<Id>,
+    #[serde(default)]
+    icon: Option<String>,
 }
 
 impl Guild {
@@ -244,6 +248,13 @@ impl Guild {
         self.owner_id
             .as_deref()
             .or_else(|| self.properties.as_ref()?.owner_id.as_deref())
+    }
+
+    /// The icon hash, if the server has an icon.
+    pub fn icon(&self) -> Option<&str> {
+        self.icon
+            .as_deref()
+            .or_else(|| self.properties.as_ref()?.icon.as_deref())
     }
 
     /// Channels and voice states inside guild payloads don't carry their
@@ -296,6 +307,19 @@ pub struct Reaction {
 pub struct Attachment {
     pub filename: String,
     pub url: String,
+    /// The same file through Discord's media proxy, which can resize images.
+    #[serde(default)]
+    pub proxy_url: Option<String>,
+    /// Set for images and videos.
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub content_type: Option<String>,
+    /// In bytes.
+    #[serde(default)]
+    pub size: u64,
 }
 
 #[derive(Debug, Clone, Deserialize)]

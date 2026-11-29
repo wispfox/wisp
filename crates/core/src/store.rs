@@ -25,6 +25,8 @@ const NO_GUILD: &str = "";
 pub struct GuildEntry {
     pub id: Id,
     pub name: String,
+    /// Icon hash, for `cdn::guild_icon_url`.
+    pub icon: Option<String>,
     pub owner_id: Option<Id>,
     pub roles: HashMap<Id, Role>,
     /// The current user's roles in this guild.
@@ -165,6 +167,7 @@ impl Store {
         let entry = GuildEntry {
             id: guild.id.clone(),
             name: guild.name().to_owned(),
+            icon: guild.icon().map(str::to_owned),
             owner_id: guild.owner_id().map(str::to_owned),
             roles: guild
                 .roles

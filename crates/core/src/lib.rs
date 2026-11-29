@@ -5,6 +5,8 @@
 //! [`gateway::spawn`].
 
 pub mod auth;
+pub mod cdn;
+pub mod emoji;
 pub mod error;
 pub mod gateway;
 pub mod http;

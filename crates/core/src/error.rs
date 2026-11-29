@@ -28,6 +28,9 @@ pub enum Error {
 
     #[error("captcha: {0}")]
     Captcha(String),
+
+    #[error("media: {0}")]
+    Media(String),
 }
 
 impl From<tungstenite::Error> for Error {

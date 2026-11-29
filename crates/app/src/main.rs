@@ -1,5 +1,6 @@
 mod app;
 mod chat;
+mod images;
 mod login;
 mod rich;
 mod tasks;
