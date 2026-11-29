@@ -229,7 +229,7 @@ return to the login screen.
 - [x] Discord markdown (bold, code blocks, spoilers, quotes)
 - [ ] Mentions (users, roles, channels), rendered and autocompleted
 - [ ] Custom + unicode emoji
-- [ ] Image attachments + async image loading/cache
+- [x] Image attachments + async image loading/cache
 - [ ] Embeds (link previews)
 - [ ] Upload files
 

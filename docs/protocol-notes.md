@@ -126,6 +126,22 @@ gives up.
 - The token from QR login keeps working across runs when saved and reused
   (verified 2026-11-28).
 
+## CDN
+
+- Avatars: `cdn.discordapp.com/avatars/<user id>/<hash>.png?size=<n>`. Hashes
+  starting with `a_` are animated; asking for `.png` gives a still image.
+- Users without an avatar get `/embed/avatars/<index>.png`. On the new
+  username system (discriminator `0`) the index is `(user id >> 22) % 6`,
+  otherwise `discriminator % 5`.
+- Server icons: `/icons/<guild id>/<hash>.png`; custom emoji: `/emojis/<id>.png`
+  (also for animated ones).
+- `size` has to be a power of two from 16 to 4096.
+- Attachments have a `proxy_url` on `media.discordapp.net` that resizes with
+  `width` and `height` query parameters, keeping the signed `ex`, `is` and `hm`
+  parameters that are already there.
+- Verified on 2026-11-29: avatars, server icons, attachment previews and
+  custom emoji load in the app with these URLs.
+
 ## REST rate limits
 
 - Responses carry `X-RateLimit-Bucket` (a hash shared by routes with the same

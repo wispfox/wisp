@@ -25,6 +25,10 @@ Planned: `wisp-voice`, `wisp-media` and `wisp-plugin` (see
   `X-RateLimit-*` headers, plus the global limit. Requests wait when their
   bucket is empty instead of hitting a 429. On a 429 we record the limit and
   retry, up to 3 times.
+- `cdn`: URLs for avatars, server icons, custom emoji and attachment previews,
+  and `Cdn`, which downloads them. It only fetches `https` URLs on
+  `cdn.discordapp.com` and `media.discordapp.net`, doesn't follow redirects,
+  never sends the token, and stops at 8 MB.
 - `inflate` (private): decompresses the gateway's `zlib-stream` transport
   compression, with a 256 MB limit per payload.
 - `gateway`: `gateway::spawn(token)` starts a background task and returns a
@@ -86,6 +90,12 @@ login and chat.
   gateway connection.
 - `tasks.rs`: everything async. Core's errors aren't `Clone`, so results are
   turned into strings before they become UI messages.
+- `images.rs`: the image cache (64 MB, oldest dropped first) and a download
+  queue with at most 6 requests at a time. After every update the chat
+  screen queues the images it shows, newest messages first. Attachment
+  previews reserve their size before loading, so the list doesn't jump.
+  Custom emoji inside text stay `:name:` because iced's rich text can't hold
+  images; emoji-only messages and reactions show the images.
 - `rich.rs`: renders `wisp_core::markdown` blocks as iced rich text,
   resolving mentions through the store. Clicking a masked link shows its real
   target before opening it, and only `http`/`https` URLs are handed to the OS.

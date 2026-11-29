@@ -21,6 +21,10 @@ Manager, and through the Secret Service on Linux (GNOME Keyring, KWallet's
 Secret Service support, KeePassXC). On Linux without a running Secret Service
 the login can't be saved, and you have to log in on every start.
 
+Up to 0.3.1 the entry was saved under the service name `wispcord`; it's now
+`wisp`. A login under the old name is moved to the new one the first time
+it's loaded (verified on Windows on 2026-11-29, not yet on Linux).
+
 ## GUI (0.3.0)
 
 The GUI uses iced with its wgpu renderer (Vulkan, Metal, DX12 or OpenGL),
