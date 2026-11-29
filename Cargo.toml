@@ -19,6 +19,7 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 iced = { version = "0.14", features = ["tokio", "qr_code"] }
 jiff = "0.2"
 keyring = { version = "3", features = ["windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
+open = "5"
 qrcode = { version = "0.14", default-features = false }
 rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

@@ -21,6 +21,9 @@ warning = "#f0b232"
 success = "#23a55a"
 qr_cell = "#000000"
 qr_background = "#ffffff"
+link = "#00a8fc"
+mention = "#c9cdfb"
+mention_background = "#5865f24d"
 
 [shape]
 radius = 8.0

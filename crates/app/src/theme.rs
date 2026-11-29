@@ -59,6 +59,30 @@ pub struct Colors {
     pub qr_cell: Color,
     #[serde(deserialize_with = "hex")]
     pub qr_background: Color,
+    // Added after format 1 was released, so they're optional to keep older
+    // theme files working.
+    #[serde(deserialize_with = "hex", default = "defaults::link")]
+    pub link: Color,
+    #[serde(deserialize_with = "hex", default = "defaults::mention")]
+    pub mention: Color,
+    #[serde(deserialize_with = "hex", default = "defaults::mention_background")]
+    pub mention_background: Color,
+}
+
+mod defaults {
+    use iced::Color;
+
+    pub fn link() -> Color {
+        Color::from_rgb8(0x00, 0xa8, 0xfc)
+    }
+
+    pub fn mention() -> Color {
+        Color::from_rgb8(0xc9, 0xcd, 0xfb)
+    }
+
+    pub fn mention_background() -> Color {
+        Color::from_rgba8(0x58, 0x65, 0xf2, 0.3)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -345,6 +369,17 @@ mod tests {
         assert!(Tokens::parse(&wide)
             .unwrap_err()
             .contains("shape.rail_width"));
+    }
+
+    #[test]
+    fn older_themes_without_new_tokens_still_load() {
+        let old: String = DEFAULT_THEME
+            .lines()
+            .filter(|l| !l.starts_with("link") && !l.starts_with("mention"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let tokens = Tokens::parse(&old).expect("format 1 themes from 0.3.0 must keep working");
+        assert_eq!(tokens.colors.link, Tokens::builtin().colors.link);
     }
 
     #[test]

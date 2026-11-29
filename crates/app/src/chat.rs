@@ -1,6 +1,8 @@
 //! The main screen: server rail, channel sidebar, messages and the input box.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -18,12 +20,14 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 use wispcord_core::gateway::{Event, GatewayHandle};
 use wispcord_core::http::Http;
+use wispcord_core::markdown::{self, Block};
 use wispcord_core::model::{Channel, ChannelKind, Id as DiscordId, Message as ChatMessage, User};
 use wispcord_core::store::Store;
 use wispcord_core::text::clean;
 use wispcord_core::Error;
 
 use crate::app::Message;
+use crate::rich;
 use crate::tasks::{self, Session, PAGE_SIZE};
 use crate::theme::{self, Tokens};
 
@@ -39,12 +43,17 @@ const TYPING_RESEND: Duration = Duration::from_secs(8);
 /// Messages from the same author closer together than this are grouped.
 const GROUP_WINDOW_SECS: i64 = 7 * 60;
 const MAX_MESSAGE_CHARS: usize = 2000;
+/// Parsed messages kept before the markdown cache starts over.
+const MARKDOWN_CACHE_LIMIT: usize = 5000;
 
 const MESSAGES: &str = "messages";
 /// Key for the "beginning of channel" and loading lines. Snowflakes are never 0.
 const HEADER_KEY: u64 = 0;
 /// Minimum time between showing or loading another page of older messages.
 const PAGE_COOLDOWN: Duration = Duration::from_millis(300);
+
+/// Message id to the content it was parsed from and the result.
+type MarkdownCache = RefCell<HashMap<DiscordId, (String, Rc<Vec<Block>>)>>;
 
 const BOLD: Font = Font {
     weight: Weight::Bold,
@@ -69,6 +78,12 @@ pub enum Msg {
     Sent(Result<(), String>),
     Tick,
     DismissNotice,
+    LinkClicked {
+        message_id: DiscordId,
+        link: rich::Link,
+    },
+    OpenConfirmedLink,
+    CancelLink,
     Logout,
 }
 
@@ -111,6 +126,13 @@ pub struct Chat {
     typing: HashMap<DiscordId, Vec<(DiscordId, String, Instant)>>,
     typing_sent: Option<(DiscordId, Instant)>,
     notice: Option<String>,
+    /// A masked link waiting for the user to confirm where it goes.
+    confirm_link: Option<String>,
+    /// Spoilers clicked open, as (message id, spoiler index).
+    revealed: HashSet<(DiscordId, u16)>,
+    /// Parsed markdown per message id, with the content it was parsed from.
+    /// `view` only gets `&self`, hence the `RefCell`.
+    markdown: MarkdownCache,
 }
 
 impl Chat {
@@ -138,6 +160,9 @@ impl Chat {
             typing: HashMap::new(),
             typing_sent: None,
             notice: None,
+            confirm_link: None,
+            revealed: HashSet::new(),
+            markdown: RefCell::new(HashMap::new()),
         };
         (chat, task)
     }
@@ -239,9 +264,88 @@ impl Chat {
                 self.notice = None;
                 Task::none()
             }
+            Msg::LinkClicked { message_id, link } => self.on_link(message_id, link),
+            Msg::OpenConfirmedLink => {
+                if let Some(url) = self.confirm_link.take() {
+                    self.open_url(&url);
+                }
+                Task::none()
+            }
+            Msg::CancelLink => {
+                self.confirm_link = None;
+                Task::none()
+            }
             Msg::Logout => return Outcome::Leave { error: None },
         };
         Outcome::Task(task)
+    }
+
+    fn on_link(&mut self, message_id: DiscordId, link: rich::Link) -> Task<Message> {
+        match link {
+            rich::Link::Spoiler(index) => {
+                self.revealed.insert((message_id, index));
+            }
+            // A masked link's label can say anything, so show the real
+            // target first, like Discord's "leaving Discord" dialog.
+            rich::Link::Url { url, masked: true } => self.confirm_link = Some(url),
+            rich::Link::Url { url, masked: false } => self.open_url(&url),
+            rich::Link::Channel(id) => {
+                if let Some(channel) = self.store.channel(&id) {
+                    if self.store.can_view(&id) {
+                        self.guild = channel.guild_id.clone();
+                        return self.open_channel(id);
+                    }
+                }
+            }
+        }
+        Task::none()
+    }
+
+    fn open_url(&mut self, url: &str) {
+        if !rich::is_openable(url) {
+            self.notice = Some("Only web links can be opened.".into());
+            return;
+        }
+        if let Err(err) = open::that_detached(url) {
+            self.notice = Some(format!("Couldn't open the link: {err}"));
+        }
+    }
+
+    /// The message text as rendered markdown, parsing it only when it changed.
+    fn message_body<'a>(
+        &self,
+        message: &ChatMessage,
+        guild_id: Option<&str>,
+        tokens: &'a Tokens,
+    ) -> Option<Element<'a, Message>> {
+        if message.content.is_empty() {
+            return None;
+        }
+        let blocks = {
+            let mut cache = self.markdown.borrow_mut();
+            match cache.get(&message.id) {
+                Some((content, blocks)) if *content == message.content => Rc::clone(blocks),
+                _ => {
+                    if cache.len() > MARKDOWN_CACHE_LIMIT {
+                        cache.clear();
+                    }
+                    let blocks = Rc::new(markdown::parse(&clean(&message.content)));
+                    cache.insert(
+                        message.id.clone(),
+                        (message.content.clone(), Rc::clone(&blocks)),
+                    );
+                    blocks
+                }
+            }
+        };
+        let ctx = rich::Context {
+            store: &self.store,
+            tokens,
+            guild_id,
+            message_id: &message.id,
+            revealed: &self.revealed,
+        };
+        Some(rich::blocks(&blocks, &ctx))
     }
 
     fn on_event(&mut self, event: &Event) -> Outcome {
@@ -688,6 +792,44 @@ impl Chat {
             );
         }
 
+        if let Some(url) = &self.confirm_link {
+            area = area.push(
+                container(
+                    container(
+                        column![
+                            text("A link's text can hide where it really goes. This one opens:")
+                                .size(tokens.text.small)
+                                .color(c.text_muted),
+                            text(clean(url).into_owned())
+                                .font(Font::MONOSPACE)
+                                .size(tokens.text.small)
+                                .color(c.text_strong),
+                            row![
+                                button(text("Open link").size(tokens.text.small))
+                                    .padding([6, 12])
+                                    .style(theme::primary_button(c, tokens.shape.radius))
+                                    .on_press(Message::Chat(Msg::OpenConfirmedLink)),
+                                button(text("Cancel").size(tokens.text.small))
+                                    .padding([6, 12])
+                                    .style(theme::link_button(c))
+                                    .on_press(Message::Chat(Msg::CancelLink)),
+                            ]
+                            .spacing(8),
+                        ]
+                        .spacing(6),
+                    )
+                    .padding([10, 12])
+                    .width(Fill)
+                    .style(theme::rounded_panel(
+                        c.sidebar,
+                        c.text,
+                        tokens.shape.radius,
+                    )),
+                )
+                .padding([0, 16]),
+            );
+        }
+
         if let Some(notice) = &self.notice {
             area = area.push(
                 container(
@@ -795,7 +937,8 @@ impl Chat {
         let mut previous = start.checked_sub(1).map(|i| all[i]);
         for message in &all[start..] {
             let key = message.id.parse().unwrap_or(HEADER_KEY);
-            list = list.push(key, message_view(message, previous, tokens));
+            let body = self.message_body(message, channel.guild_id.as_deref(), tokens);
+            list = list.push(key, message_view(message, previous, body, tokens));
             previous = Some(message);
         }
 
@@ -851,6 +994,7 @@ impl Chat {
 fn message_view<'a>(
     message: &'a ChatMessage,
     previous: Option<&ChatMessage>,
+    body: Option<Element<'a, Message>>,
     tokens: &'a Tokens,
 ) -> Element<'a, Message> {
     let c = tokens.colors;
@@ -874,12 +1018,8 @@ fn message_view<'a>(
             .align_y(Center),
         );
     }
-    if !message.content.is_empty() {
-        col = col.push(
-            text(clean(&message.content).into_owned())
-                .size(tokens.text.size)
-                .color(c.text),
-        );
+    if let Some(body) = body {
+        col = col.push(body);
     }
     if message.edited_timestamp.is_some() {
         col = col.push(
