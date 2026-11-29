@@ -9,6 +9,7 @@ pub mod error;
 pub mod gateway;
 pub mod http;
 mod inflate;
+pub mod markdown;
 pub mod model;
 pub mod permissions;
 mod ratelimit;
