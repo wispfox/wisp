@@ -6,6 +6,14 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `wispcord-core`: `markdown` module that parses Discord's markdown: bold, italic, underline, strikethrough, spoilers, inline code and code blocks, quotes, headings, subtext, lists, links, mentions, custom emoji and timestamps
+- `wispcord-app`: messages are rendered as markdown. Mentions show names, `#channel` mentions open the channel, spoilers reveal on click, and timestamps show in local time
+- `wispcord-app`: clicking a masked link shows where it really goes before opening it; only `http` and `https` links open
+- `wispcord-core`, `wispcord-app`, `wispcord-cli`: captchas during QR login. When Discord asks for one, it's served on a one-off local page that opens in your browser (the CLI prints the link), and the login continues once you solve it
+- Theme tokens `colors.link`, `colors.mention` and `colors.mention_background` (optional, so existing theme files still work)
+
 ## [0.3.1] - 2026-11-29
 
 ### Fixed

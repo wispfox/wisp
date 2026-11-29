@@ -23,7 +23,9 @@ the number.
 
 ## Tokens
 
-All colours are `"#rrggbb"` or `"#rrggbbaa"`. Every token is required.
+All colours are `"#rrggbb"` or `"#rrggbbaa"`. Every token is required unless the
+table says it's optional. Optional tokens were added after format 1 came out,
+so older theme files keep working.
 
 | Token | Used for |
 |---|---|
@@ -46,6 +48,9 @@ All colours are `"#rrggbb"` or `"#rrggbbaa"`. Every token is required.
 | `colors.success` | "Online" status |
 | `colors.qr_cell` | QR code squares |
 | `colors.qr_background` | Behind the QR code. Keep it much lighter than `qr_cell`, or phones can't scan it |
+| `colors.link` | Links in messages. Optional, defaults to `#00a8fc` |
+| `colors.mention` | Text of @mentions, #channel mentions and @everyone. Optional, defaults to `#c9cdfb` |
+| `colors.mention_background` | Behind mentions. Optional, defaults to `#5865f24d` |
 | `shape.radius` | Corner radius for panels, buttons and inputs |
 | `shape.server_icon` | Size of server icons |
 | `shape.rail_width` | Width of the server list |

@@ -88,11 +88,35 @@ Older docs describe a `finish { encrypted_token }` message instead of steps
 7 and 8. We only handle the ticket flow.
 
 **Observed 2026-11-28:** step 8 returned HTTP 400 asking for a captcha after
-about four QR logins within an hour. The first two logins needed none. The
-response names the captcha service and site key; the official client shows
-the captcha, then retries the request with the solved key. We don't support
-that yet (planned for the GUI, see PLAN.md), and the CLI saves the token so it
-doesn't log in on every run.
+about four QR logins within an hour. The first two logins needed none. Both
+clients save the token, so they don't log in on every run.
+
+## Captchas
+
+Discord's official docs don't cover this, and neither does docs.discord.food.
+What we implement, based on how Discord's API is commonly known to behave:
+
+- A request that needs a captcha fails with HTTP 400 and a JSON body with
+  `captcha_key` (e.g. `["captcha-required"]`), `captcha_sitekey`,
+  `captcha_service` (`hcaptcha`), and sometimes `captcha_rqdata`,
+  `captcha_rqtoken` and `captcha_session_id`. **Unverified**: the body we saw
+  mentioned a captcha, but we didn't log its fields. `wispcord_core=debug`
+  now logs the parsed challenge (it holds no account secrets).
+- The client shows hCaptcha with the site key, passing `rqdata` through
+  `hcaptcha.setData` when present.
+- The request is retried with headers `X-Captcha-Key` (the solved token),
+  `X-Captcha-Rqtoken` and `X-Captcha-Session-Id`. **Unverified.**
+- **Unknown:** whether Discord's hCaptcha site key is locked to discord.com.
+  Our page runs on `http://127.0.0.1:<port>`. If the key is locked, the
+  widget shows a domain error and the login can't finish. We don't make the
+  page pretend to be discord.com to get around that.
+
+`auth::captcha::Page` serves the captcha on 127.0.0.1 under a random secret
+path, only accepts an answer posted with its own `Origin`, has a strict
+Content-Security-Policy (only hCaptcha's scripts), and closes after one
+answer or 10 minutes. The QR login keeps its key while waiting, so the
+ticket exchange can be retried with the answer. After two wrong answers it
+gives up.
 
 ## Tokens
 

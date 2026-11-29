@@ -226,7 +226,7 @@ return to the login screen.
 **Done when:** you can use it instead of the official client for basic text chat.
 
 ### 0.4.0: Rich content
-- [ ] Discord markdown (bold, code blocks, spoilers, quotes)
+- [x] Discord markdown (bold, code blocks, spoilers, quotes)
 - [ ] Mentions (users, roles, channels), rendered and autocompleted
 - [ ] Custom + unicode emoji
 - [ ] Image attachments + async image loading/cache
@@ -234,7 +234,7 @@ return to the login screen.
 - [ ] Upload files
 
 ### 0.5.0: Polish
-- [ ] Show Discord's captcha in a web view when login asks for one, for the user to solve (moved from 0.3.0: it needs an embedded web view, WebView2 on Windows and WebKitGTK on Linux)
+- [ ] Show Discord's captcha when login asks for one, for the user to solve. Decided: a one-off local page opened in the user's browser instead of an embedded web view (no WebKitGTK dependency on Linux). Built, not yet confirmed against a real captcha.
 - [ ] Unread indicators + mentions badge (read states)
 - [ ] Notifications (Windows toast + freedesktop on Linux)
 - [ ] Packaging: Windows installer/portable exe, Linux AppImage (+ Flatpak/AUR later)

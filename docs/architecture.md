@@ -14,7 +14,8 @@ Planned: `wispcord-voice`, `wispcord-media` and `wispcord-plugin` (see
 ## `wispcord-core`
 
 - `auth`: the `Token` type, QR login (`auth::remote`) and saving the token in
-  the OS credential store (`auth::storage`). `Token`'s `Debug` output is
+  the OS credential store (`auth::storage`). `auth::captcha` serves Discord's
+  captcha on a local page for the user to solve in their browser. `Token`'s `Debug` output is
   redacted, so it can be passed around and logged safely. Call `expose()` only
   where the token is sent to Discord.
 - `http`: `Http`, a REST client. Clones share one rate limiter. A 401 becomes
@@ -35,6 +36,8 @@ Planned: `wispcord-voice`, `wispcord-media` and `wispcord-plugin` (see
   users, cached messages (with edits, deletes and reactions) and voice states,
   and answers permission questions (`permissions()`, `can_view()`,
   `can_send()`).
+- `markdown`: Discord's markdown flavour, parsed into blocks of styled spans.
+  Never panics and limits nesting depth, since the input is from other users.
 - `permissions`: the `Permissions` bitfield and Discord's permission
   calculation (owner, roles, administrator, then channel overwrites).
 - `model`: hand-written serde types. Fields are lenient (`#[serde(default)]`)
@@ -83,6 +86,11 @@ login and chat.
   gateway connection.
 - `tasks.rs`: everything async. Core's errors aren't `Clone`, so results are
   turned into strings before they become UI messages.
+- `rich.rs`: renders `wispcord_core::markdown` blocks as iced rich text,
+  resolving mentions through the store. Clicking a masked link shows its real
+  target before opening it, and only `http`/`https` URLs are handed to the OS.
+  Parsed markdown is cached per message id (and content) so typing doesn't
+  reparse every visible message.
 - `theme.rs`: theme tokens (see [themes.md](themes.md)) and the widget styles
   built from them. Widgets never use colours directly.
 
