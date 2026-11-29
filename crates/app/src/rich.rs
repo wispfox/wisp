@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use iced::font::{Style as FontStyle, Weight};
 use iced::widget::text::Span;
-use iced::widget::{column, container, rich_text, text, Column};
+use iced::widget::{column, container, Column};
 use iced::{Background, Border, Element, Fill, Font, Padding};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
@@ -15,10 +15,11 @@ use wisp_core::text::clean;
 
 use crate::app::Message;
 use crate::chat::Msg;
+use crate::selectable::Selectable;
 use crate::theme::Tokens;
 
 /// Something clickable inside a message.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Link {
     Url { url: String, masked: bool },
     Spoiler(u16),
@@ -83,10 +84,12 @@ fn block_view<'a>(block: &Block, ctx: &Context<'_>) -> Element<'a, Message> {
                 .into()
         }
         Block::Code { code, .. } => container(
-            text(clean(code).into_owned())
-                .font(Font::MONOSPACE)
-                .size(t.text.small)
-                .color(c.text),
+            Selectable::<Link, Message>::new(vec![
+                Span::new(clean(code).into_owned()).font(Font::MONOSPACE)
+            ])
+            .size(t.text.small)
+            .color(c.text)
+            .selection(selection_color(c)),
         )
         .padding(10)
         .width(Fill)
@@ -111,14 +114,25 @@ fn paragraph<'a>(
         .iter()
         .map(|span| render_span(span, ctx, size, color, bold))
         .collect();
-    rich_text(rendered)
-        .on_link_click(move |link| {
+    Selectable::new(rendered)
+        .size(size)
+        .color(color)
+        .selection(selection_color(ctx.tokens.colors))
+        .on_link(move |link| {
             Message::Chat(Msg::LinkClicked {
                 message_id: message_id.clone(),
                 link,
             })
         })
         .into()
+}
+
+/// Behind selected text: the accent colour, see-through.
+fn selection_color(c: crate::theme::Colors) -> iced::Color {
+    iced::Color {
+        a: 0.35,
+        ..c.accent
+    }
 }
 
 fn render_span(

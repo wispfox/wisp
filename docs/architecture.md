@@ -98,6 +98,15 @@ login and chat.
   previews reserve their size before loading, so the list doesn't jump.
   Custom emoji inside text stay `:name:` because iced's rich text can't hold
   images; emoji-only messages and reactions show the images.
+- `selectable.rs`: the widget message text is drawn with, since iced 0.14
+  can only select text inside inputs. It keeps one paragraph per
+  `\n`-separated line and stacks them itself, because iced's `hit_test` only
+  reports a byte offset within a line. The selection is drawn by splitting
+  spans at its edges and filling the selected pieces' bounds. Drag selects,
+  double-click selects a word, triple-click the whole paragraph, Ctrl+C
+  copies, and a click elsewhere clears it, so only one piece of text is
+  selected at a time. Selection doesn't cross from one paragraph or message
+  into the next yet.
 - `embed.rs`: link previews and bot embeds as cards. `embed::media` decides
   which proxied images an embed shows and at what size; the image loader and
   the view both use it, so they always agree on the URLs. Embed text is

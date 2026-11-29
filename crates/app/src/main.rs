@@ -6,6 +6,7 @@ mod images;
 mod login;
 mod picker;
 mod rich;
+mod selectable;
 mod tasks;
 mod theme;
 

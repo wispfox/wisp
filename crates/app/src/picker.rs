@@ -27,8 +27,12 @@ const HEADING_HEIGHT: f32 = 32.0;
 /// Extra height built above and below the visible part of the list.
 const OVERSCAN: f32 = 200.0;
 const GRID: &str = "emoji-grid";
+/// The search box, focused when the picker opens.
+pub const SEARCH: &str = "emoji-search";
 /// Suggestions while typing `:name`.
 const MAX_SUGGESTIONS: usize = 8;
+/// Server names next to suggestions are cut to this many characters.
+const MAX_SERVER_CHARS: usize = 32;
 /// Characters after `:` before suggestions show, like Discord.
 const MIN_QUERY: usize = 2;
 const CUSTOM_FETCH: u16 = 48;
@@ -64,8 +68,12 @@ pub struct Picker {
     /// categories and only building what's on screen.
     pub offset: f32,
     pub viewport: f32,
-    /// The emoji under the mouse, for the footer preview.
+    /// The emoji under the mouse or the keyboard cursor, for the footer
+    /// preview.
     pub hovered: Option<Choice>,
+    /// The emoji picked with the arrow keys, as (row, column) counting only
+    /// rows of emoji. `None` until an arrow key is pressed.
+    pub cursor: Option<(usize, usize)>,
 }
 
 impl Default for Picker {
@@ -76,8 +84,17 @@ impl Default for Picker {
             offset: 0.0,
             viewport: 0.0,
             hovered: None,
+            cursor: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arrow {
+    Up,
+    Down,
+    Left,
+    Right,
 }
 
 /// One emoji the user can pick, from the picker or a suggestion.
@@ -90,6 +107,8 @@ pub enum Choice {
     Custom {
         id: String,
         name: String,
+        /// The server the emoji belongs to, shown next to suggestions.
+        server: String,
     },
 }
 
@@ -141,13 +160,14 @@ fn custom_matches(store: &Store, channel_id: &str, query: &str) -> Vec<Choice> {
         .usable_emojis(channel_id)
         .into_iter()
         .filter(|(_, e)| e.name.to_lowercase().contains(&query))
-        .map(|(_, e)| {
+        .map(|(guild, e)| {
             let starts = e.name.to_lowercase().starts_with(&query);
             (
                 !starts,
                 Choice::Custom {
                     id: e.id.clone(),
                     name: e.name.clone(),
+                    server: guild.name.clone(),
                 },
             )
         })
@@ -198,9 +218,10 @@ fn tab_choices(store: &Store, channel_id: &str, tab: Tab) -> Vec<Choice> {
         Tab::Server => store
             .usable_emojis(channel_id)
             .into_iter()
-            .map(|(_, e)| Choice::Custom {
+            .map(|(guild, e)| Choice::Custom {
                 id: e.id.clone(),
                 name: e.name.clone(),
+                server: guild.name.clone(),
             })
             .collect(),
         Tab::Unicode(group) => emoji::group(group)
@@ -303,7 +324,101 @@ pub fn jump_to(store: &Store, channel_id: &str, picker: &mut Picker, tab: Tab) -
 /// Back to the top, for when the search changes what's listed.
 pub fn reset_scroll(picker: &mut Picker) -> Task<Message> {
     picker.offset = 0.0;
+    picker.cursor = None;
     operation::snap_to(Id::new(GRID), RelativeOffset::START)
+}
+
+/// The rows of emoji, with the index of the line each one is.
+fn rows(lines: &[Line]) -> Vec<(usize, &[Choice])> {
+    lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, line)| match line {
+            Line::Row(choices) => Some((i, choices.as_slice())),
+            Line::Heading { .. } => None,
+        })
+        .collect()
+}
+
+/// Where an arrow key moves the cursor, given each row's length. Left and
+/// right wrap to the neighbouring row; up and down keep the column where
+/// the row is long enough.
+fn step(lengths: &[usize], (row, col): (usize, usize), arrow: Arrow) -> (usize, usize) {
+    let last = lengths.len().saturating_sub(1);
+    let row = row.min(last);
+    let width = |r: usize| lengths.get(r).copied().unwrap_or(1).max(1);
+    let col = col.min(width(row) - 1);
+    match arrow {
+        Arrow::Left if col > 0 => (row, col - 1),
+        Arrow::Left if row > 0 => (row - 1, width(row - 1) - 1),
+        Arrow::Right if col + 1 < width(row) => (row, col + 1),
+        Arrow::Right if row < last => (row + 1, 0),
+        Arrow::Up if row > 0 => (row - 1, col.min(width(row - 1) - 1)),
+        Arrow::Down if row < last => (row + 1, col.min(width(row + 1) - 1)),
+        _ => (row, col),
+    }
+}
+
+/// Moves the keyboard cursor and scrolls it into view. The first press
+/// selects the first emoji.
+pub fn move_cursor(
+    store: &Store,
+    channel_id: &str,
+    picker: &mut Picker,
+    arrow: Arrow,
+) -> Task<Message> {
+    let lines = lines(store, channel_id, picker);
+    let rows = rows(&lines);
+    if rows.is_empty() {
+        return Task::none();
+    }
+    let lengths: Vec<usize> = rows.iter().map(|(_, row)| row.len()).collect();
+    let (row, col) = match picker.cursor {
+        Some(cursor) => step(&lengths, cursor, arrow),
+        None => (0, 0),
+    };
+    picker.cursor = Some((row, col));
+    let (line, choices) = rows[row];
+    picker.hovered = choices.get(col).cloned();
+
+    let tops = tops(&lines);
+    // Show the category heading too when the row is the first under it.
+    let top = match line.checked_sub(1).map(|i| &lines[i]) {
+        Some(Line::Heading { .. }) => tops[line] - HEADING_HEIGHT,
+        _ => tops[line],
+    };
+    let bottom = tops[line] + CELL;
+    let viewport = if picker.viewport > 0.0 {
+        picker.viewport
+    } else {
+        PICKER_HEIGHT
+    };
+    let target = if top < picker.offset {
+        top
+    } else if bottom > picker.offset + viewport {
+        bottom - viewport
+    } else {
+        return Task::none();
+    };
+    picker.offset = target.max(0.0);
+    operation::scroll_to(
+        Id::new(GRID),
+        AbsoluteOffset {
+            x: 0.0,
+            y: picker.offset,
+        },
+    )
+}
+
+/// What Enter in the search box picks: the emoji under the keyboard cursor,
+/// or the first one listed.
+pub fn chosen(store: &Store, channel_id: &str, picker: &Picker) -> Option<Choice> {
+    let lines = lines(store, channel_id, picker);
+    let rows = rows(&lines);
+    let (row, col) = picker.cursor.unwrap_or((0, 0));
+    rows.get(row)
+        .and_then(|(_, choices)| choices.get(col))
+        .cloned()
 }
 
 pub fn scrolled(picker: &mut Picker, viewport: Viewport) {
@@ -402,9 +517,17 @@ pub fn view<'a>(
     let total: f32 = lines.iter().map(Line::height).sum();
     let above = tops.get(range.start).copied().unwrap_or(total);
     let below = total - tops.get(range.end).copied().unwrap_or(total);
+    let mut row_of = vec![None; lines.len()];
+    for (row, (line, _)) in rows(&lines).into_iter().enumerate() {
+        row_of[line] = Some(row);
+    }
     let mut grid = Column::new().spacing(0).padding([0, 8]);
     grid = grid.push(Space::new().height(above));
-    for line in &lines[range] {
+    for (index, line) in lines.iter().enumerate().take(range.end).skip(range.start) {
+        let cursor_col = picker
+            .cursor
+            .filter(|(row, _)| row_of[index] == Some(*row))
+            .map(|(_, col)| col);
         grid = grid.push(match line {
             Line::Heading { label, .. } => Element::from(
                 container(text(label.clone()).size(12).font(BOLD).color(c.text_muted))
@@ -414,14 +537,18 @@ pub fn view<'a>(
             ),
             Line::Row(row_choices) => {
                 let mut line = row![].spacing(0).height(CELL);
-                for choice in row_choices {
+                for (col, choice) in row_choices.iter().enumerate() {
                     line = line.push(
                         iced::widget::mouse_area(
                             button(container(cell(choice, images, tokens, CELL)).center(Fill))
                                 .width(CELL)
                                 .height(CELL)
                                 .padding(0)
-                                .style(theme::nav_button(c, s.radius / 2.0, false))
+                                .style(theme::nav_button(
+                                    c,
+                                    s.radius / 2.0,
+                                    cursor_col == Some(col),
+                                ))
                                 .on_press(Message::Chat(Msg::PickEmoji(choice.clone()))),
                         )
                         .on_enter(Message::Chat(Msg::PickerHover(choice.clone()))),
@@ -464,7 +591,9 @@ pub fn view<'a>(
     container(column![
         container(
             text_input("Find the perfect emoji", &picker.search)
+                .id(Id::new(SEARCH))
                 .on_input(|value| Message::Chat(Msg::PickerSearch(value)))
+                .on_submit(Message::Chat(Msg::PickerSubmit))
                 .padding([10, 16])
                 .size(tokens.text.small + 1.0)
                 .style(theme::search_bar(c)),
@@ -512,15 +641,29 @@ fn group_emoji(group: Group) -> &'static str {
     }
 }
 
+/// Cuts `text` to at most `max` characters, ending in "..." when cut.
+fn short(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((end, _)) => format!("{}...", text[..end].trim_end()),
+        None => text.to_owned(),
+    }
+}
+
+/// The `:` suggestions above the message box. `selected` is the one Tab or
+/// Enter takes, moved with the arrow keys.
 pub fn suggestions_view<'a>(
     choices: &[Choice],
+    selected: usize,
     images: &Images,
     tokens: &'a Tokens,
 ) -> Element<'a, Message> {
     let c = tokens.colors;
     let mut list = Column::new().spacing(2);
     for (i, choice) in choices.iter().enumerate() {
-        let hint = if i == 0 { "Enter" } else { "" };
+        let server = match choice {
+            Choice::Custom { server, .. } => short(&clean(server), MAX_SERVER_CHARS),
+            Choice::Unicode { .. } => String::new(),
+        };
         list = list.push(
             button(
                 row![
@@ -528,14 +671,17 @@ pub fn suggestions_view<'a>(
                     text(format!(":{}:", clean(choice.name())))
                         .size(tokens.text.small)
                         .width(Fill),
-                    text(hint).size(tokens.text.small - 2.0).color(c.text_muted),
+                    text(server)
+                        .size(tokens.text.small - 2.0)
+                        .color(c.text_muted)
+                        .wrapping(iced::widget::text::Wrapping::None),
                 ]
                 .spacing(8)
                 .align_y(Center),
             )
             .width(Fill)
             .padding([4, 12])
-            .style(theme::nav_button(c, 20.0, i == 0))
+            .style(theme::nav_button(c, 20.0, i == selected))
             .on_press(Message::Chat(Msg::AcceptSuggestion(choice.clone()))),
         );
     }
@@ -635,6 +781,64 @@ mod tests {
     }
 
     #[test]
+    fn arrow_keys_walk_the_grid() {
+        // Two full rows, then a short row at the end of a category.
+        let lengths = [9, 9, 4, 9];
+        assert_eq!(step(&lengths, (0, 3), Arrow::Right), (0, 4));
+        assert_eq!(
+            step(&lengths, (0, 8), Arrow::Right),
+            (1, 0),
+            "wraps to the next row"
+        );
+        assert_eq!(step(&lengths, (1, 0), Arrow::Left), (0, 8), "and back");
+        assert_eq!(
+            step(&lengths, (1, 7), Arrow::Down),
+            (2, 3),
+            "short rows clamp the column"
+        );
+        assert_eq!(step(&lengths, (2, 3), Arrow::Down), (3, 3));
+        assert_eq!(
+            step(&lengths, (0, 5), Arrow::Up),
+            (0, 5),
+            "stops at the top"
+        );
+        assert_eq!(
+            step(&lengths, (3, 8), Arrow::Down),
+            (3, 8),
+            "and the bottom"
+        );
+        assert_eq!(step(&lengths, (3, 8), Arrow::Right), (3, 8));
+        assert_eq!(
+            step(&lengths, (9, 9), Arrow::Up),
+            (2, 3),
+            "a stale cursor is clamped"
+        );
+        assert_eq!(step(&[], (0, 0), Arrow::Down), (0, 0));
+    }
+
+    #[test]
+    fn rows_skip_headings() {
+        let store = Store::new();
+        let picker = Picker::default();
+        let lines = lines(&store, "1", &picker);
+        let rows = rows(&lines);
+        assert!(!rows.is_empty());
+        assert!(rows
+            .iter()
+            .all(|(line, _)| matches!(lines[*line], Line::Row(_))));
+    }
+
+    #[test]
+    fn long_server_names_are_cut() {
+        assert_eq!(short("Blobs", MAX_SERVER_CHARS), "Blobs");
+        let long = "The Very Long Server Name Of Many Words Indeed";
+        let cut = short(long, MAX_SERVER_CHARS);
+        assert!(cut.ends_with("..."));
+        assert!(cut.trim_end_matches("...").chars().count() <= MAX_SERVER_CHARS);
+        assert_eq!(short(&"\u{e9}".repeat(40), 3), "\u{e9}\u{e9}\u{e9}...");
+    }
+
+    #[test]
     fn accepting_replaces_only_the_query() {
         let sob = Choice::Unicode {
             emoji: "\u{1F62D}",
@@ -644,6 +848,7 @@ mod tests {
         let blob = Choice::Custom {
             id: "1".into(),
             name: "blob".into(),
+            server: "Blobs".into(),
         };
         assert_eq!(accept(":bl", &blob), ":blob: ");
     }

@@ -73,6 +73,7 @@ const MAX_MESSAGE_CHARS: usize = 2000;
 const MARKDOWN_CACHE_LIMIT: usize = 5000;
 
 const MESSAGES: &str = "messages";
+const COMPOSER: &str = "composer";
 /// Minimum time between showing or loading another page of older messages.
 const PAGE_COOLDOWN: Duration = Duration::from_millis(300);
 
@@ -126,7 +127,20 @@ pub enum Msg {
     PickerHover(picker::Choice),
     PickerScrolled(Viewport),
     AcceptSuggestion(picker::Choice),
+    /// A key the window listens for, see [`key_pressed`].
+    Key(KeyPress),
+    /// Enter in the emoji picker's search box.
+    PickerSubmit,
     Logout,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum KeyPress {
+    Tab,
+    Escape,
+    Arrow(picker::Arrow),
+    /// Text typed while no input had focus.
+    Text(String),
 }
 
 pub enum Outcome {
@@ -177,6 +191,8 @@ pub struct Chat {
     markdown: MarkdownCache,
     images: Images,
     picker: picker::Picker,
+    /// The `:` suggestion Tab or Enter takes, moved with the arrow keys.
+    suggestion: usize,
     /// Server rail entry (guild id or "home") and message under the mouse.
     hovered_rail: Option<String>,
     hovered_message: Option<DiscordId>,
@@ -217,6 +233,7 @@ impl Chat {
             // Only fails if the TLS backend can't start, and Http::new above
             // already started the same one.
             picker: picker::Picker::default(),
+            suggestion: 0,
             hovered_rail: None,
             hovered_message: None,
             collapsed: HashSet::new(),
@@ -231,10 +248,65 @@ impl Chat {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
+        let tab = iced::event::listen_with(key_pressed);
         if self.typing.is_empty() {
-            Subscription::none()
+            tab
         } else {
-            iced::time::every(Duration::from_secs(1)).map(|_| Message::Chat(Msg::Tick))
+            Subscription::batch([
+                tab,
+                iced::time::every(Duration::from_secs(1)).map(|_| Message::Chat(Msg::Tick)),
+            ])
+        }
+    }
+
+    /// Replaces the `:query` being typed with the highlighted suggestion, if
+    /// there is one, and puts the cursor after it.
+    fn complete_suggestion(&mut self) -> Option<Task<Message>> {
+        let channel = self.channel.as_deref()?;
+        let suggestions = picker::suggestions(&self.store, channel, &self.draft);
+        let choice = suggestions
+            .get(self.suggestion)
+            .or_else(|| suggestions.first())?;
+        self.draft = picker::accept(&self.draft, choice);
+        self.suggestion = 0;
+        Some(focus_composer())
+    }
+
+    fn on_key(&mut self, press: KeyPress) -> Task<Message> {
+        let Some(channel) = self.channel.clone() else {
+            return Task::none();
+        };
+        if self.picker.open {
+            return match press {
+                KeyPress::Arrow(arrow) => {
+                    picker::move_cursor(&self.store, &channel, &mut self.picker, arrow)
+                }
+                KeyPress::Escape => {
+                    self.picker.open = false;
+                    focus_composer()
+                }
+                KeyPress::Tab | KeyPress::Text(_) => Task::none(),
+            };
+        }
+        let suggestions = picker::suggestions(&self.store, &channel, &self.draft).len();
+        match press {
+            KeyPress::Tab => self.complete_suggestion().unwrap_or_else(Task::none),
+            KeyPress::Arrow(arrow) if suggestions > 0 => {
+                let current = self.suggestion.min(suggestions - 1);
+                self.suggestion = match arrow {
+                    picker::Arrow::Up => (current + suggestions - 1) % suggestions,
+                    picker::Arrow::Down => (current + 1) % suggestions,
+                    picker::Arrow::Left | picker::Arrow::Right => current,
+                };
+                Task::none()
+            }
+            // Typing while nothing has focus goes to the message box.
+            KeyPress::Text(text) if self.store.can_send(&channel) => {
+                self.draft.push_str(&text);
+                self.suggestion = 0;
+                Task::batch([focus_composer(), self.maybe_send_typing()])
+            }
+            _ => Task::none(),
         }
     }
 
@@ -285,9 +357,15 @@ impl Chat {
             Msg::TogglePicker => {
                 self.picker.open = !self.picker.open;
                 self.picker.search.clear();
+                self.picker.cursor = None;
                 // A reopened picker starts at the top, like a fresh list.
                 self.picker.offset = 0.0;
-                Task::none()
+                // Typing goes to the search while it's open, like Discord.
+                if self.picker.open {
+                    operation::focus(Id::new(picker::SEARCH))
+                } else {
+                    focus_composer()
+                }
             }
             Msg::PickerSearch(value) => {
                 self.picker.search = value;
@@ -308,11 +386,27 @@ impl Chat {
             Msg::PickEmoji(choice) => {
                 self.draft.push_str(&choice.text());
                 self.picker.open = false;
-                Task::none()
+                focus_composer()
             }
             Msg::AcceptSuggestion(choice) => {
                 self.draft = picker::accept(&self.draft, &choice);
-                Task::none()
+                self.suggestion = 0;
+                focus_composer()
+            }
+            Msg::Key(press) => self.on_key(press),
+            Msg::PickerSubmit => {
+                match self
+                    .channel
+                    .as_deref()
+                    .and_then(|channel| picker::chosen(&self.store, channel, &self.picker))
+                {
+                    Some(choice) => {
+                        self.draft.push_str(&choice.text());
+                        self.picker.open = false;
+                        focus_composer()
+                    }
+                    None => Task::none(),
+                }
             }
             Msg::GatewayStarted(handle) => {
                 self.gateway = Some(handle);
@@ -369,6 +463,7 @@ impl Chat {
             Msg::Scrolled(viewport) => self.on_scroll(viewport),
             Msg::DraftChanged(value) => {
                 self.draft = value;
+                self.suggestion = 0;
                 self.maybe_send_typing()
             }
             Msg::Send => self.send(),
@@ -706,9 +801,14 @@ impl Chat {
         }
         self.channel = Some(id.clone());
         self.shown = SHOWN_STEP;
+        self.picker.open = false;
         self.loading_older = false;
         let is_text = self.store.channel(&id).is_some_and(|c| c.kind.is_text());
         let mut tasks = vec![scroll_to_newest()];
+        // Like Discord, an open channel always has the message box focused.
+        if self.store.can_send(&id) {
+            tasks.push(focus_composer());
+        }
         if is_text && self.loaded.insert(id.clone()) {
             tasks.push(tasks::load_messages(self.http.clone(), id, None));
         }
@@ -775,12 +875,8 @@ impl Chat {
             return Task::none();
         };
         // While suggestions are open, Enter picks the first one, like Discord.
-        if let Some(first) = picker::suggestions(&self.store, &channel, &self.draft)
-            .into_iter()
-            .next()
-        {
-            self.draft = picker::accept(&self.draft, &first);
-            return Task::none();
+        if let Some(task) = self.complete_suggestion() {
+            return task;
         }
         let typed = self.draft.trim().to_owned();
         if typed.is_empty() || !self.store.can_send(&channel) {
@@ -911,7 +1007,10 @@ impl Chat {
         container(
             scrollable(rail)
                 .height(Fill)
-                .direction(thin_scrollbar(Anchor::Start)),
+                // Scrolls with the wheel; a bar would crowd the 48 px icons.
+                .direction(scrollable::Direction::Vertical(
+                    scrollable::Scrollbar::hidden(),
+                )),
         )
         .width(s.rail_width)
         .height(Fill)
@@ -985,22 +1084,30 @@ impl Chat {
         &self,
         tokens: &'a Tokens,
         leading: Element<'a, Message>,
+        leading_width: f32,
         label: String,
         id: &DiscordId,
     ) -> Element<'a, Message> {
         let c = tokens.colors;
         let selected = self.channel.as_ref() == Some(id);
+        // List padding, button padding, spacing and room for the scrollbar.
+        let room = tokens.shape.sidebar_width - 16.0 - 32.0 - 12.0 - 8.0 - leading_width;
         // Material's drawer item: 48 px tall with a full pill when active.
         button(
-            row![
-                leading,
-                text(label)
-                    .size(tokens.text.small)
-                    .font(if selected { BOLD } else { theme::FONT })
-                    .wrapping(iced::widget::text::Wrapping::None)
-            ]
-            .spacing(12)
-            .align_y(Center),
+            container(
+                row![
+                    leading,
+                    text(ellipsize(&label, room, tokens.text.small))
+                        .size(tokens.text.small)
+                        .font(if selected { BOLD } else { theme::FONT })
+                        .wrapping(iced::widget::text::Wrapping::None)
+                ]
+                .spacing(12)
+                .align_y(Center),
+            )
+            .height(Fill)
+            .align_y(Center)
+            .clip(true),
         )
         .width(Fill)
         .height(DRAWER_ITEM)
@@ -1034,15 +1141,24 @@ impl Chat {
                         list = list.push(
                             container(
                                 button(
-                                    row![
-                                        text(clean(&channel.label()).into_owned())
+                                    container(
+                                        row![
+                                            text(ellipsize(
+                                                &clean(&channel.label()),
+                                                tokens.shape.sidebar_width - 16.0 - 32.0 - 28.0,
+                                                tokens.text.small,
+                                            ))
                                             .size(tokens.text.small)
                                             .font(BOLD)
                                             .width(Fill)
                                             .wrapping(iced::widget::text::Wrapping::None),
-                                        icons::icon(chevron, 20.0, c.text_muted),
-                                    ]
-                                    .align_y(Center),
+                                            icons::icon(chevron, 20.0, c.text_muted),
+                                        ]
+                                        .align_y(Center),
+                                    )
+                                    .height(Fill)
+                                    .align_y(Center)
+                                    .clip(true),
                                 )
                                 .width(Fill)
                                 .height(40)
@@ -1064,6 +1180,7 @@ impl Chat {
                     list = list.push(self.channel_button(
                         tokens,
                         icons::icon(Icon::Speaker, 20.0, c.text_muted),
+                        20.0,
                         clean(&channel.label()).into_owned(),
                         &channel.id,
                     ));
@@ -1075,6 +1192,7 @@ impl Chat {
                     list = list.push(self.channel_button(
                         tokens,
                         icons::icon(Icon::Hash, 20.0, c.text_muted),
+                        20.0,
                         clean(&channel.label()).into_owned(),
                         &channel.id,
                     ));
@@ -1107,6 +1225,7 @@ impl Chat {
             list = list.push(self.channel_button(
                 tokens,
                 leading,
+                32.0,
                 clean(&dm.label()).into_owned(),
                 &dm.id,
             ));
@@ -1173,12 +1292,20 @@ impl Chat {
             row![
                 stack![
                     avatar(&self.me, 32.0, &self.images, tokens),
+                    // The ring is on the inner container: styling the outer
+                    // one would paint over the whole avatar.
                     container(
-                        container(Space::new().width(10).height(10))
-                            .style(theme::rounded_panel(dot, c.text, 5.0))
+                        container(
+                            container(Space::new().width(10).height(10))
+                                .style(theme::rounded_panel(dot, c.text, 5.0))
+                        )
+                        .padding(2)
+                        .style(theme::rounded_panel(
+                            c.user_panel,
+                            c.text,
+                            7.0
+                        ))
                     )
-                    .padding(2)
-                    .style(theme::rounded_panel(c.user_panel, c.text, 7.0))
                     .align_right(32)
                     .align_bottom(32),
                 ],
@@ -1460,6 +1587,7 @@ impl Chat {
                         &format!("Message {prefix}{}", clean(&channel.label())),
                         &self.draft
                     )
+                    .id(Id::new(COMPOSER))
                     .on_input(|value| Message::Chat(Msg::DraftChanged(value)))
                     .on_submit(Message::Chat(Msg::Send))
                     .padding([11, 0])
@@ -1502,8 +1630,13 @@ impl Chat {
         if can_send {
             let suggestions = picker::suggestions(&self.store, &channel.id, &self.draft);
             if !suggestions.is_empty() {
-                composer =
-                    composer.push(picker::suggestions_view(&suggestions, &self.images, tokens));
+                let selected = self.suggestion.min(suggestions.len() - 1);
+                composer = composer.push(picker::suggestions_view(
+                    &suggestions,
+                    selected,
+                    &self.images,
+                    tokens,
+                ));
             }
         }
         composer = composer.push(input);
@@ -1708,6 +1841,45 @@ fn message_list<'a>(
         .into()
 }
 
+/// The keys the chat screen reacts to wherever focus is: Tab, Escape and
+/// the arrows (the message box doesn't use Tab, Up or Down, and the
+/// handlers only act while suggestions or the picker are showing), and text
+/// typed while no input took it, which goes to the message box like in
+/// Discord.
+fn key_pressed(
+    event: iced::Event,
+    status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    use iced::keyboard::{key::Named, Event, Key};
+    let iced::Event::Keyboard(Event::KeyPressed {
+        key,
+        modifiers,
+        text,
+        ..
+    }) = event
+    else {
+        return None;
+    };
+    let press = match key {
+        Key::Named(Named::Tab) if !modifiers.shift() => KeyPress::Tab,
+        Key::Named(Named::Escape) => KeyPress::Escape,
+        Key::Named(Named::ArrowUp) => KeyPress::Arrow(picker::Arrow::Up),
+        Key::Named(Named::ArrowDown) => KeyPress::Arrow(picker::Arrow::Down),
+        Key::Named(Named::ArrowLeft) => KeyPress::Arrow(picker::Arrow::Left),
+        Key::Named(Named::ArrowRight) => KeyPress::Arrow(picker::Arrow::Right),
+        // Shortcuts like Ctrl+C aren't typing.
+        _ if status == iced::event::Status::Ignored
+            && !(modifiers.control() || modifiers.alt() || modifiers.logo()) =>
+        {
+            let text = text.filter(|t| !t.is_empty() && !t.chars().any(char::is_control))?;
+            KeyPress::Text(text.to_string())
+        }
+        _ => return None,
+    };
+    Some(Message::Chat(Msg::Key(press)))
+}
+
 /// Thin vertical scrollbars.
 ///
 /// The anchor is part of the scrollbar config: `Scrollable::direction`
@@ -1722,12 +1894,52 @@ fn thin_scrollbar(anchor: Anchor) -> scrollable::Direction {
     )
 }
 
+/// Cuts `label` short with "..." when it probably won't fit in `width`
+/// pixels at font size `size`. iced can't measure text here, so this
+/// estimates from average glyph widths and leans towards cutting early; the
+/// caller still clips, so a wrong guess never draws over anything.
+fn ellipsize(label: &str, width: f32, size: f32) -> String {
+    // Average widths in Roboto, as fractions of the font size.
+    let glyph = |c: char| {
+        let em = match c as u32 {
+            // CJK, Hangul, full-width forms and emoji take a full em.
+            0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFF01..=0xFF60 => 1.0,
+            0x1F000.. => 1.0,
+            _ if c.is_whitespace() || ".,:;'|!ilIj()[]".contains(c) => 0.28,
+            _ if c.is_uppercase() || c.is_ascii_digit() || c == 'm' || c == 'w' => 0.6,
+            _ => 0.5,
+        };
+        size * em
+    };
+    if label.chars().map(glyph).sum::<f32>() <= width {
+        return label.to_owned();
+    }
+    let room = width - size * 0.9;
+    let mut used = 0.0;
+    let mut out = String::new();
+    for c in label.chars() {
+        used += glyph(c);
+        if used > room {
+            break;
+        }
+        out.push(c);
+    }
+    format!("{}...", out.trim_end())
+}
+
 /// A round placeholder with letters, for group DMs and unknown users.
 fn initials_circle<'a>(label: &str, size: f32, tokens: &'a Tokens) -> Element<'a, Message> {
     let c = tokens.colors;
+    // Two letters at most fit in a circle; three spill out at small sizes.
+    let label: String = label.chars().take(2).collect();
+    let scale = if label.chars().count() > 1 {
+        0.36
+    } else {
+        0.42
+    };
     container(
-        text(label.to_owned())
-            .size(size * 0.4)
+        text(label)
+            .size(size * scale)
             .font(BOLD)
             .color(c.accent_text),
     )
@@ -1827,6 +2039,14 @@ fn format_size(bytes: u64) -> String {
 /// not END.
 fn scroll_to_newest() -> Task<Message> {
     operation::snap_to(Id::new(MESSAGES), RelativeOffset::START)
+}
+
+/// Focuses the message box with the cursor at the end of the draft.
+fn focus_composer() -> Task<Message> {
+    Task::batch([
+        operation::focus(Id::new(COMPOSER)),
+        operation::move_cursor_to_end(Id::new(COMPOSER)),
+    ])
 }
 
 /// The reason comes from Discord's close frame, so it's cleaned like any other
@@ -1965,6 +2185,83 @@ mod tests {
         assert!(parse_time("2025-01-31T18:04:12.345000+00:00").is_some());
         assert!(parse_time("2025-01-31T18:04:12+00:00").is_some());
         assert!(parse_time("not a time").is_none());
+    }
+
+    #[test]
+    fn keys_the_window_listens_for() {
+        use iced::event::Status;
+        use iced::keyboard::{key, Event as Key, Key as Name, Location, Modifiers};
+        let event = |name: Name, modifiers, text: Option<&str>| {
+            iced::Event::Keyboard(Key::KeyPressed {
+                key: name.clone(),
+                modified_key: name,
+                physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+                location: Location::Standard,
+                modifiers,
+                text: text.map(Into::into),
+                repeat: false,
+            })
+        };
+        let named = |n| Name::Named(n);
+        let window = iced::window::Id::unique();
+        let get = |e, status| match key_pressed(e, status, window) {
+            Some(Message::Chat(Msg::Key(press))) => Some(press),
+            _ => None,
+        };
+        let plain = Modifiers::empty();
+
+        assert_eq!(
+            get(event(named(key::Named::Tab), plain, None), Status::Ignored),
+            Some(KeyPress::Tab)
+        );
+        assert_eq!(
+            get(
+                event(named(key::Named::Tab), Modifiers::SHIFT, None),
+                Status::Ignored
+            ),
+            None
+        );
+        assert_eq!(
+            get(
+                event(named(key::Named::ArrowDown), plain, None),
+                Status::Captured
+            ),
+            Some(KeyPress::Arrow(picker::Arrow::Down))
+        );
+        let letter = || Name::Character("a".into());
+        assert_eq!(
+            get(event(letter(), plain, Some("a")), Status::Ignored),
+            Some(KeyPress::Text("a".into()))
+        );
+        // Typed into an input already, or a shortcut: not ours.
+        assert_eq!(
+            get(event(letter(), plain, Some("a")), Status::Captured),
+            None
+        );
+        assert_eq!(
+            get(event(letter(), Modifiers::CTRL, Some("a")), Status::Ignored),
+            None
+        );
+        assert_eq!(
+            get(
+                event(named(key::Named::Enter), plain, Some("\r")),
+                Status::Ignored
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn long_names_get_an_ellipsis() {
+        assert_eq!(ellipsize("general", 200.0, 14.0), "general");
+        let long = "John Meneghins' Mana Transfer Dungeon Crawlers";
+        let cut = ellipsize(long, 200.0, 14.0);
+        assert!(cut.ends_with("..."));
+        assert!(cut.len() < long.len());
+        // Wide characters use up the room faster.
+        let wide = ellipsize(&"\u{4e2d}".repeat(30), 200.0, 14.0);
+        assert_eq!(wide.trim_end_matches("...").chars().count(), 13);
+        assert_eq!(ellipsize("abc", 0.0, 14.0), "...");
     }
 
     #[test]
