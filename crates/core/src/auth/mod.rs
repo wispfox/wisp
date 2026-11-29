@@ -1,5 +1,6 @@
 //! Logging in: QR code ([`remote`]) or a pasted token ([`Token::new`]).
 
+pub mod captcha;
 pub mod remote;
 pub mod storage;
 

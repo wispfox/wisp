@@ -23,6 +23,8 @@ pub struct Login {
     checking: bool,
     /// Aborts the QR login when dropped.
     qr_task: Option<task::Handle>,
+    /// The local captcha page, while Discord waits for one to be solved.
+    captcha_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +41,10 @@ pub enum Msg {
     UseToken,
     TokenChanged(Secret),
     SubmitToken,
+    /// Discord wants a captcha, served on this local page.
+    Captcha(String),
+    CaptchaFailed(String),
+    OpenCaptcha,
 }
 
 /// What's typed into the token field. Every keystroke becomes a UI message, so
@@ -68,6 +74,7 @@ impl Login {
             token_input: String::new(),
             checking: false,
             qr_task: None,
+            captcha_url: None,
         };
         let task = login.restart_qr();
         (login, task)
@@ -77,6 +84,7 @@ impl Login {
         let (task, handle) = tasks::qr_login();
         self.mode = Mode::Qr;
         self.qr = None;
+        self.captcha_url = None;
         self.scanned = None;
         self.qr_task = Some(handle.abort_on_drop());
         task
@@ -90,12 +98,24 @@ impl Login {
                 self.error = None;
             }
             Msg::Remote(RemoteAuthEvent::Scanned(user)) => self.scanned = Some(user),
+            Msg::Captcha(url) => {
+                self.error = open_captcha(&url).err();
+                self.captcha_url = Some(url);
+            }
+            Msg::OpenCaptcha => {
+                if let Some(url) = &self.captcha_url {
+                    self.error = open_captcha(url).err();
+                }
+            }
+            Msg::CaptchaFailed(err) => self.error = Some(err),
             Msg::QrDone(Ok(token)) => {
                 self.qr_task = None;
+                self.captcha_url = None;
                 return Outcome::Token(token);
             }
             Msg::QrDone(Err(err)) => {
                 self.qr_task = None;
+                self.captcha_url = None;
                 self.qr = None;
                 self.scanned = None;
                 self.error = Some(err);
@@ -209,6 +229,21 @@ impl Login {
 
     fn qr_view<'a>(&'a self, tokens: &'a Tokens) -> Element<'a, Message> {
         let c = tokens.colors;
+        if self.captcha_url.is_some() {
+            return column![
+                text("Discord wants a captcha")
+                    .size(tokens.text.header)
+                    .color(c.text_strong),
+                text("Solve it in the browser tab that just opened. This window continues by itself afterwards.")
+                    .color(c.text_muted),
+                button(text("Open the captcha again").size(tokens.text.small))
+                    .style(theme::link_button(c))
+                    .on_press(Message::Login(Msg::OpenCaptcha)),
+            ]
+            .spacing(8)
+            .align_x(Center)
+            .into();
+        }
         if let Some(user) = &self.scanned {
             return column![
                 text(format!("Logging in as {}", clean(&user.username)))
@@ -263,9 +298,25 @@ impl Login {
     }
 }
 
+/// Opens the local captcha page in the browser. Only our own 127.0.0.1 page is
+/// opened from here.
+fn open_captcha(url: &str) -> Result<(), String> {
+    if !url.starts_with("http://127.0.0.1:") {
+        return Err("That isn't the local captcha page.".into());
+    }
+    open::that_detached(url)
+        .map_err(|e| format!("Couldn't open your browser ({e}). Open {url} yourself."))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_local_captcha_page_opens() {
+        assert!(open_captcha("https://evil.example/").is_err());
+        assert!(open_captcha("file:///etc/passwd").is_err());
+    }
 
     #[test]
     fn typed_token_is_redacted_in_debug() {

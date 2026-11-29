@@ -25,6 +25,9 @@ pub enum Error {
 
     #[error("credential store: {0}")]
     Storage(String),
+
+    #[error("captcha: {0}")]
+    Captcha(String),
 }
 
 impl From<tungstenite::Error> for Error {

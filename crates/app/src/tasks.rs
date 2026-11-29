@@ -7,6 +7,7 @@ use std::sync::Arc;
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::SinkExt;
 use iced::task::{self, Task};
+use wispcord_core::auth::captcha::{Challenge, Page};
 use wispcord_core::auth::{remote, storage};
 use wispcord_core::gateway;
 use wispcord_core::http::{Http, MessagesAnchor};
@@ -79,10 +80,27 @@ pub fn qr_login() -> (Task<Message>, task::Handle) {
     Task::run(
         iced::stream::channel(16, async |mut output: Sender<Message>| {
             let mut updates = output.clone();
-            let result = remote::login(move |event| {
+            let on_event = move |event| {
                 let _ = updates.try_send(Message::Login(login::Msg::Remote(event)));
-            })
-            .await;
+            };
+            let captcha_output = output.clone();
+            let solve_captcha = move |challenge: Challenge| {
+                let mut output = captcha_output.clone();
+                async move {
+                    let page = match Page::open(&challenge).await {
+                        Ok(page) => page,
+                        Err(err) => {
+                            let msg = login::Msg::CaptchaFailed(err.to_string());
+                            let _ = output.send(Message::Login(msg)).await;
+                            return None;
+                        }
+                    };
+                    let shown = login::Msg::Captcha(page.url());
+                    let _ = output.send(Message::Login(shown)).await;
+                    page.wait().await
+                }
+            };
+            let result = remote::login(on_event, solve_captcha).await;
             let result = result.map_err(|e| e.to_string());
             let _ = output
                 .send(Message::Login(login::Msg::QrDone(result)))

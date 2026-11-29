@@ -5,6 +5,7 @@
 //! us a token encrypted to a key only we hold. Protocol details are in
 //! `docs/protocol-notes.md`.
 
+use std::future::Future;
 use std::time::Duration;
 
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -21,11 +22,14 @@ use tokio_tungstenite::tungstenite::http::header::ORIGIN;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
+use super::captcha::{Challenge, Solution};
 use super::Token;
-use crate::http::API_BASE;
+use crate::http::{truncate, API_BASE};
 use crate::{Error, Result};
 
 const REMOTE_AUTH_URL: &str = "wss://remote-auth-gateway.discord.gg/?v=2";
+/// Captchas the user can get wrong before the login gives up.
+const MAX_CAPTCHA_ATTEMPTS: usize = 2;
 
 /// Progress updates while waiting for the phone.
 #[derive(Debug, Clone)]
@@ -72,10 +76,19 @@ enum ServerMessage {
 
 /// Runs the QR login flow until the user confirms on their phone.
 ///
-/// `on_event` is called whenever there's something to show. Returns the new
-/// token, or an error if the user cancels, the code times out or Discord
-/// rejects the login (for example by asking for a captcha).
-pub async fn login(mut on_event: impl FnMut(RemoteAuthEvent)) -> Result<Token> {
+/// `on_event` is called whenever there's something to show. If Discord asks
+/// for a captcha at the end, `solve_captcha` gets the challenge and should
+/// let the user solve it (see [`captcha::Page`]), returning `None` if they
+/// don't. Returns the new token, or an error if the user cancels, the code
+/// times out or Discord rejects the login.
+pub async fn login<F, Fut>(
+    mut on_event: impl FnMut(RemoteAuthEvent),
+    mut solve_captcha: F,
+) -> Result<Token>
+where
+    F: FnMut(Challenge) -> Fut,
+    Fut: Future<Output = Option<Solution>>,
+{
     let key = tokio::task::spawn_blocking(|| RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048))
         .await
         .map_err(|e| Error::RemoteAuth(format!("key generation panicked: {e}")))?
@@ -157,7 +170,7 @@ pub async fn login(mut on_event: impl FnMut(RemoteAuthEvent)) -> Result<Token> {
             }
             ServerMessage::PendingLogin { ticket } => {
                 let _ = sink.send(WsMessage::Close(None)).await;
-                let encrypted_token = exchange_ticket(&ticket).await?;
+                let encrypted_token = exchange_ticket(&ticket, &mut solve_captcha).await?;
                 let token = String::from_utf8(decrypt(&key, &encrypted_token)?)
                     .map_err(|_| Error::RemoteAuth("token is not utf-8".into()))?;
                 return Ok(Token::new(token));
@@ -197,31 +210,52 @@ fn parse_pending_user(payload: &str) -> Result<PendingUser> {
     })
 }
 
-async fn exchange_ticket(ticket: &str) -> Result<String> {
+/// Trades the ticket for the encrypted token, letting the user solve a
+/// captcha if Discord asks for one.
+async fn exchange_ticket<F, Fut>(ticket: &str, solve_captcha: &mut F) -> Result<String>
+where
+    F: FnMut(Challenge) -> Fut,
+    Fut: Future<Output = Option<Solution>>,
+{
     #[derive(Deserialize)]
     struct LoginResponse {
         encrypted_token: String,
     }
 
-    let response = reqwest::Client::new()
-        .post(format!("{API_BASE}/users/@me/remote-auth/login"))
-        .json(&json!({"ticket": ticket}))
-        .send()
-        .await?;
-    let status = response.status();
-    if !status.is_success() {
+    let client = reqwest::Client::new();
+    let mut solution: Option<Solution> = None;
+    let mut solved = 0;
+    loop {
+        let mut request = client
+            .post(format!("{API_BASE}/users/@me/remote-auth/login"))
+            .json(&json!({"ticket": ticket}));
+        if let Some(solution) = &solution {
+            request = solution.apply(request);
+        }
+        let response = request.send().await?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response.json::<LoginResponse>().await?.encrypted_token);
+        }
         let body = response.text().await.unwrap_or_default();
-        let message = if body.contains("captcha") {
-            "discord wants a captcha for this login, which isn't supported yet. This tends to happen after several logins in a row; wait a while and try again".to_owned()
-        } else {
-            body
+        let Some(challenge) = Challenge::from_body(&body) else {
+            return Err(Error::Api {
+                status: status.as_u16(),
+                message: truncate(&body, 300),
+            });
         };
-        return Err(Error::Api {
-            status: status.as_u16(),
-            message,
-        });
+        if solved == MAX_CAPTCHA_ATTEMPTS {
+            return Err(Error::Captcha(
+                "Discord didn't accept the captcha answer".into(),
+            ));
+        }
+        tracing::debug!(?challenge, "discord wants a captcha");
+        match solve_captcha(challenge).await {
+            Some(answer) => solution = Some(answer),
+            None => return Err(Error::Captcha("the captcha wasn't solved".into())),
+        }
+        solved += 1;
     }
-    Ok(response.json::<LoginResponse>().await?.encrypted_token)
 }
 
 #[cfg(test)]

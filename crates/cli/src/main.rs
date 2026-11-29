@@ -4,6 +4,7 @@ use anyhow::{bail, Context, Result};
 use qrcode::render::unicode::Dense1x2;
 use qrcode::QrCode;
 use tokio::io::{AsyncBufReadExt, BufReader};
+use wispcord_core::auth::captcha::{Challenge, Page, Solution};
 use wispcord_core::auth::remote::{self, RemoteAuthEvent};
 use wispcord_core::auth::storage;
 use wispcord_core::gateway::{self, Event, GatewayHandle};
@@ -199,7 +200,7 @@ async fn login(options: &Options) -> Result<(Token, Http, User)> {
 
 async fn qr_login(light_terminal: bool) -> Result<Token> {
     say!("Generating a login key...");
-    let token = remote::login(|event| match event {
+    let on_event = |event| match event {
         RemoteAuthEvent::QrCode { url } => {
             say!("\nScan this with the Discord mobile app (Settings > Scan QR Code):\n");
             say!("{}", render_qr(&url, light_terminal));
@@ -211,9 +212,33 @@ async fn qr_login(light_terminal: bool) -> Result<Token> {
                 user.username
             );
         }
-    })
-    .await?;
+    };
+    let token = remote::login(on_event, solve_captcha).await?;
     Ok(token)
+}
+
+/// Serves the captcha on a local page and waits for the user to solve it in
+/// their browser.
+async fn solve_captcha(challenge: Challenge) -> Option<Solution> {
+    let page = match Page::open(&challenge).await {
+        Ok(page) => page,
+        Err(err) => {
+            say_err!("{err}");
+            return None;
+        }
+    };
+    say!(
+        "
+Discord wants a captcha before finishing the login. Open this link in your browser and solve it:
+{}
+",
+        page.url()
+    );
+    let solution = page.wait().await;
+    if solution.is_none() {
+        say!("The captcha wasn't solved in time.");
+    }
+    solution
 }
 
 fn render_qr(url: &str, light_terminal: bool) -> String {

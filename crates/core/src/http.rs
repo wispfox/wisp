@@ -24,7 +24,7 @@ const MAX_RETRY_WAIT_SECS: f64 = 60.0;
 const MAX_ERROR_BODY: usize = 300;
 
 /// Cuts `text` to at most `max` characters, marking the cut.
-fn truncate(text: &str, max: usize) -> String {
+pub(crate) fn truncate(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         Some((cut, _)) => format!("{}...", &text[..cut]),
         None => text.to_owned(),
