@@ -98,12 +98,31 @@ login and chat.
   previews reserve their size before loading, so the list doesn't jump.
   Custom emoji inside text stay `:name:` because iced's rich text can't hold
   images; emoji-only messages and reactions show the images.
+- `embed.rs`: link previews and bot embeds as cards. `embed::media` decides
+  which proxied images an embed shows and at what size; the image loader and
+  the view both use it, so they always agree on the URLs. Embed text is
+  capped at Discord's own limits and its markdown is cached under the
+  message id plus a suffix, which also keeps its spoilers apart from the
+  message's.
+- `picker.rs`: the emoji picker and `:` suggestions. All categories form one
+  list, like Discord's; since every line has a fixed height, jumping to a
+  category and finding the one in view are simple sums, and only the rows
+  near the visible area are built. Custom emoji go into the
+  draft as `:name:` and only become `<:name:id>` when sending, so the usage
+  rules are checked again at that point.
+- `icons.rs`: interface icons from Google's Material Symbols (Rounded, Apache
+  2.0), bundled from `crates/app/icons` with their license. They're
+  single-colour SVGs tinted with a theme colour when shown. The interface
+  font is Roboto, bundled from `crates/app/fonts` and set as the default
+  font in `main.rs`; widgets use `theme::FONT` and `theme::BOLD`, never
+  `Font::DEFAULT` (the system font).
 - `rich.rs`: renders `wisp_core::markdown` blocks as iced rich text,
   resolving mentions through the store. Clicking a masked link shows its real
   target before opening it, and only `http`/`https` URLs are handed to the OS.
   Parsed markdown is cached per message id (and content) so typing doesn't
   reparse every visible message.
-- `theme.rs`: theme tokens (see [themes.md](themes.md)) and the widget styles
+- `theme.rs`: theme tokens (see [themes.md](themes.md)) and the Material-style
+  widget styles (state layers, tonal and filled buttons, chips, elevation)
   built from them. Widgets never use colours directly.
 
 The gateway runs inside an iced task as a stream of messages. Its abort

@@ -132,7 +132,7 @@ fn render_span(
     let radius = ctx.tokens.shape.radius / 3.0;
     let style = md.style;
 
-    let mut font = Font::DEFAULT;
+    let mut font = crate::theme::FONT;
     if bold || style.bold {
         font.weight = Weight::Bold;
     }

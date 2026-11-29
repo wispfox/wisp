@@ -2,10 +2,9 @@
 
 use std::fmt;
 
-use iced::font::Weight;
 use iced::task::{self, Task};
 use iced::widget::{button, center, column, container, qr_code, text, text_input};
-use iced::{Center, Element, Fill, Font};
+use iced::{Center, Element, Fill};
 use wisp_core::auth::remote::{PendingUser, RemoteAuthEvent};
 use wisp_core::text::clean;
 use wisp_core::Token;
@@ -163,10 +162,7 @@ impl Login {
     pub fn view<'a>(&'a self, tokens: &'a Tokens) -> Element<'a, Message> {
         let c = tokens.colors;
         let s = tokens.shape;
-        let bold = Font {
-            weight: Weight::Bold,
-            ..Font::DEFAULT
-        };
+        let bold = theme::BOLD;
 
         let mut card = column![
             text("Welcome to Wisp")
@@ -215,11 +211,10 @@ impl Login {
         card = card.push(switch);
 
         container(center(
-            container(card).padding(32).style(theme::rounded_panel(
-                c.sidebar,
-                c.text,
-                s.radius * 2.0,
-            )),
+            // Material dialogs use a 28 px corner.
+            container(card)
+                .padding(32)
+                .style(theme::elevated(c, c.sidebar, 28.0)),
         ))
         .width(Fill)
         .height(Fill)

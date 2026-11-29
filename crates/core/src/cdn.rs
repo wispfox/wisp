@@ -1,8 +1,9 @@
 //! Images from Discord's CDN: avatars, server icons, emoji and attachments.
 //!
-//! Only Discord's own media hosts are fetched. Images from other sites reach
-//! us through Discord's media proxy (`media.discordapp.net`), so no third-party
-//! server learns the user's IP address. The token is never sent with these
+//! Only Discord's own media hosts are fetched. Images from other sites (link
+//! previews, bot embeds) reach us through Discord's media proxy
+//! (`media.discordapp.net` and `images-ext-N.discordapp.net`), so no
+//! third-party server learns the user's IP address. The token is never sent with these
 //! requests; the CDN doesn't need it.
 
 use std::time::Duration;
@@ -10,7 +11,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 
 use crate::http::USER_AGENT;
-use crate::model::{Attachment, User};
+use crate::model::{Attachment, EmbedMedia, User};
 use crate::{Error, Result};
 
 pub const CDN: &str = "https://cdn.discordapp.com";
@@ -75,18 +76,51 @@ pub fn is_image(attachment: &Attachment) -> bool {
 /// Size to show an image attachment at, keeping its aspect ratio within
 /// [`PREVIEW_WIDTH`] x [`PREVIEW_HEIGHT`].
 pub fn preview_size(width: u32, height: u32) -> (u32, u32) {
+    fit(width, height, PREVIEW_WIDTH, PREVIEW_HEIGHT)
+}
+
+/// Size to show an image at, keeping its aspect ratio within `max_width` x
+/// `max_height`. Small images aren't enlarged.
+pub fn fit(width: u32, height: u32, max_width: u32, max_height: u32) -> (u32, u32) {
     if width == 0 || height == 0 {
-        return (
-            PREVIEW_WIDTH.min(width.max(1)),
-            PREVIEW_HEIGHT.min(height.max(1)),
-        );
+        return (max_width.min(width.max(1)), max_height.min(height.max(1)));
     }
-    let scale = (f64::from(PREVIEW_WIDTH) / f64::from(width))
-        .min(f64::from(PREVIEW_HEIGHT) / f64::from(height))
+    let scale = (f64::from(max_width) / f64::from(width))
+        .min(f64::from(max_height) / f64::from(height))
         .min(1.0);
     // Both factors are at most 1, so the results fit in u32.
     let scaled = |n: u32| ((f64::from(n) * scale).round() as u32).max(1);
     (scaled(width), scaled(height))
+}
+
+/// An embed's image or thumbnail through Discord's media proxy, resized to
+/// fit `max_width` x `max_height`, with the size to show it at. `None` when
+/// Discord didn't proxy it: the original URL is never fetched.
+pub fn embed_media_url(
+    media: &EmbedMedia,
+    max_width: u32,
+    max_height: u32,
+) -> Option<(String, (u32, u32))> {
+    let base = media.proxy_url.as_deref()?;
+    if !is_allowed(base) {
+        return None;
+    }
+    let (width, height) = fit(media.width?, media.height?, max_width, max_height);
+    let separator = if base.contains('?') { '&' } else { '?' };
+    Some((
+        format!("{base}{separator}width={width}&height={height}"),
+        (width, height),
+    ))
+}
+
+/// A square icon (embed author or footer) through Discord's media proxy at
+/// `size` pixels. `None` for anything Discord didn't proxy.
+pub fn proxied_icon_url(proxy_url: &str, size: u32) -> Option<String> {
+    if !is_allowed(proxy_url) {
+        return None;
+    }
+    let separator = if proxy_url.contains('?') { '&' } else { '?' };
+    Some(format!("{proxy_url}{separator}width={size}&height={size}"))
 }
 
 /// A resized preview of an image attachment through Discord's media proxy.
@@ -111,7 +145,15 @@ pub fn is_allowed(url: &str) -> bool {
         return false;
     };
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    ALLOWED_HOSTS.contains(&host)
+    ALLOWED_HOSTS.contains(&host) || is_external_proxy(host)
+}
+
+/// `images-ext-1.discordapp.net`, `images-ext-2.discordapp.net` and so on:
+/// Discord's proxy for images from other sites.
+fn is_external_proxy(host: &str) -> bool {
+    host.strip_prefix("images-ext-")
+        .and_then(|rest| rest.strip_suffix(".discordapp.net"))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Downloads images from Discord's CDN. Cheap to clone.
@@ -213,6 +255,41 @@ mod tests {
         assert!(!is_allowed("https://cdn.discordapp.com.evil.example/a.png"));
         assert!(!is_allowed("https://evil.example/cdn.discordapp.com/a.png"));
         assert!(!is_allowed("https://evil.example?cdn.discordapp.com"));
+        assert!(is_allowed(
+            "https://images-ext-1.discordapp.net/external/abc/https/example.com/a.png"
+        ));
+        assert!(is_allowed("https://images-ext-12.discordapp.net/x"));
+        assert!(!is_allowed("https://images-ext-.discordapp.net/x"));
+        assert!(!is_allowed("https://images-ext-1.evil.discordapp.net/x"));
+        assert!(!is_allowed("https://images-ext-a.discordapp.net/x"));
+        assert!(!is_allowed(
+            "https://images-ext-1.discordapp.net.evil.example/x"
+        ));
+    }
+
+    #[test]
+    fn embed_media_only_through_the_proxy() {
+        let media = EmbedMedia {
+            url: Some("https://example.com/big.png".into()),
+            proxy_url: Some("https://images-ext-1.discordapp.net/external/x/big.png".into()),
+            width: Some(1280),
+            height: Some(720),
+        };
+        let (url, size) = embed_media_url(&media, 400, 300).unwrap();
+        assert_eq!(size, (400, 225));
+        assert!(url.starts_with("https://images-ext-1.discordapp.net/"));
+        assert!(url.ends_with("?width=400&height=225"));
+
+        let unproxied = EmbedMedia {
+            proxy_url: None,
+            ..media.clone()
+        };
+        assert!(embed_media_url(&unproxied, 400, 300).is_none());
+        let foreign = EmbedMedia {
+            proxy_url: Some("https://example.com/big.png".into()),
+            ..media
+        };
+        assert!(embed_media_url(&foreign, 400, 300).is_none());
     }
 
     #[test]

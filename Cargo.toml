@@ -19,7 +19,7 @@ directories = "6"
 emojis = "0.9"
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-iced = { version = "0.14", features = ["tokio", "qr_code", "image"] }
+iced = { version = "0.14", features = ["tokio", "qr_code", "image", "svg"] }
 jiff = "0.2"
 keyring = { version = "3", features = ["windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 open = "5"

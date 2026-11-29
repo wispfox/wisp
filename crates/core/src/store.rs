@@ -118,6 +118,9 @@ impl Store {
                     if let Some(attachments) = &update.attachments {
                         message.attachments = attachments.clone();
                     }
+                    if let Some(embeds) = &update.embeds {
+                        message.embeds = embeds.clone();
+                    }
                 }
             }
             Event::MessageDelete(delete) => {
@@ -431,15 +434,7 @@ impl Store {
     /// emoji and no animated ones. Unavailable emoji, and ones limited to
     /// roles the user doesn't have, never count.
     pub fn usable_emoji(&self, name: &str, channel_id: &str) -> Option<&GuildEmoji> {
-        let nitro = self
-            .me
-            .as_ref()
-            .and_then(|me| me.premium_type)
-            .is_some_and(|tier| tier > 0);
-        let here = self
-            .channels
-            .get(channel_id)
-            .and_then(|c| c.guild_id.as_deref());
+        let (here, nitro) = self.emoji_context(channel_id);
         if let Some(found) = here
             .and_then(|id| self.guilds.get(id))
             .and_then(|guild| usable_in(guild, name, here, nitro))
@@ -451,6 +446,44 @@ impl Store {
         }
         self.guilds()
             .find_map(|guild| usable_in(guild, name, here, nitro))
+    }
+
+    /// Every custom emoji the current user may send in this channel, with
+    /// the server it's from: the channel's own server first, then (with
+    /// Nitro) the others in sidebar order. Same rules as [`Store::usable_emoji`].
+    pub fn usable_emojis(&self, channel_id: &str) -> Vec<(&GuildEntry, &GuildEmoji)> {
+        let (here, nitro) = self.emoji_context(channel_id);
+        let mut guilds: Vec<&GuildEntry> = here
+            .and_then(|id| self.guilds.get(id))
+            .into_iter()
+            .collect();
+        if nitro {
+            guilds.extend(self.guilds().filter(|g| Some(g.id.as_str()) != here));
+        }
+        guilds
+            .into_iter()
+            .flat_map(|guild| {
+                guild
+                    .emojis
+                    .iter()
+                    .filter(move |emoji| is_usable(guild, emoji, here, nitro))
+                    .map(move |emoji| (guild, emoji))
+            })
+            .collect()
+    }
+
+    /// The channel's server, and whether the current user has Nitro.
+    fn emoji_context(&self, channel_id: &str) -> (Option<&str>, bool) {
+        let nitro = self
+            .me
+            .as_ref()
+            .and_then(|me| me.premium_type)
+            .is_some_and(|tier| tier > 0);
+        let here = self
+            .channels
+            .get(channel_id)
+            .and_then(|c| c.guild_id.as_deref());
+        (here, nitro)
     }
 
     /// Who's connected to a voice channel.
@@ -473,19 +506,23 @@ impl Store {
 }
 
 /// See [`Store::usable_emoji`] for the rules.
+fn is_usable(guild: &GuildEntry, emoji: &GuildEmoji, here: Option<&str>, nitro: bool) -> bool {
+    let in_this_server = here == Some(guild.id.as_str());
+    emoji.available
+        && (emoji.roles.is_empty() || emoji.roles.iter().any(|r| guild.my_roles.contains(r)))
+        && (nitro || (in_this_server && !emoji.animated))
+}
+
 fn usable_in<'a>(
     guild: &'a GuildEntry,
     name: &str,
     here: Option<&str>,
     nitro: bool,
 ) -> Option<&'a GuildEmoji> {
-    let in_this_server = here == Some(guild.id.as_str());
-    guild.emojis.iter().find(|emoji| {
-        emoji.name == name
-            && emoji.available
-            && (emoji.roles.is_empty() || emoji.roles.iter().any(|r| guild.my_roles.contains(r)))
-            && (nitro || (in_this_server && !emoji.animated))
-    })
+    guild
+        .emojis
+        .iter()
+        .find(|emoji| emoji.name == name && is_usable(guild, emoji, here, nitro))
 }
 
 fn add_reaction(reactions: &mut Vec<Reaction>, emoji: &Emoji, mine: bool) {
@@ -640,6 +677,7 @@ mod tests {
             content: Some("hello".into()),
             edited_timestamp: Some("2025-01-01T00:01:00+00:00".into()),
             attachments: None,
+            embeds: None,
         })));
         let edited = store.messages("11").next().unwrap();
         assert_eq!(edited.content, "hello");
@@ -744,6 +782,15 @@ mod tests {
         assert_eq!(found(&store, "gone", "11"), None, "unavailable");
         assert_eq!(found(&store, "far", "11"), None, "other server needs Nitro");
         assert_eq!(found(&store, "blob", "50"), None, "DMs need Nitro");
+        let listed = |store: &Store, channel: &str| -> Vec<String> {
+            store
+                .usable_emojis(channel)
+                .iter()
+                .map(|(_, e)| e.name.clone())
+                .collect()
+        };
+        assert_eq!(listed(&store, "11"), ["blob", "mods"]);
+        assert!(listed(&store, "50").is_empty());
 
         ready.user.premium_type = Some(2);
         store.apply(&Event::Ready(Box::new(ready)));
@@ -754,6 +801,11 @@ mod tests {
             found(&store, "gone", "11"),
             None,
             "Nitro doesn't fix unavailable"
+        );
+        assert_eq!(
+            listed(&store, "11"),
+            ["blob", "wave", "mods", "far"],
+            "this server first, then the others"
         );
     }
 

@@ -1,0 +1,56 @@
+# Built-in default theme, using Material 3's baseline dark colour roles.
+# Copy this file (or discord-dark.toml) to your config folder as theme.toml to
+# change it (see docs/themes.md).
+name = "Material Dark"
+format = 1
+
+[colors]
+# surface
+rail = "#141218"
+# surface container low
+sidebar = "#1d1b20"
+# surface container
+user_panel = "#211f26"
+# surface
+chat = "#141218"
+# surface container highest
+input = "#36343b"
+# on-surface state layer over the drawer
+hover = "#2b2930"
+# secondary container
+selected = "#4a4458"
+# on-surface
+text = "#e6e0e9"
+# on-secondary-container
+text_strong = "#e8def8"
+# on-surface-variant
+text_muted = "#cac4d0"
+# primary / on-primary
+accent = "#d0bcff"
+accent_text = "#381e72"
+# error
+danger = "#f2b8b5"
+warning = "#e8c26c"
+success = "#8bd3a3"
+qr_cell = "#000000"
+qr_background = "#ffffff"
+link = "#d0bcff"
+# on-primary-container / primary container
+mention = "#eaddff"
+mention_background = "#4f378b"
+# outline variant / outline
+divider = "#49454f"
+outline = "#938f99"
+# on-surface state layer over the surface
+message_hover = "#1d1b20"
+
+[shape]
+radius = 12.0
+server_icon = 48.0
+rail_width = 80.0
+sidebar_width = 280.0
+
+[text]
+size = 16.0
+small = 14.0
+header = 22.0

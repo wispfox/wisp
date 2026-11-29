@@ -1,10 +1,13 @@
 # Themes
 
 Every colour and size in the GUI comes from a theme file. The built-in theme
-is [`crates/app/themes/discord-dark.toml`](../crates/app/themes/discord-dark.toml).
+is Material Dark, [`crates/app/themes/material-dark.toml`](../crates/app/themes/material-dark.toml),
+which uses Material 3's baseline dark colour roles (the file names the role
+behind each token). [`discord-dark.toml`](../crates/app/themes/discord-dark.toml)
+is a second theme with Discord's colours and sizes.
 
-To change it, copy that file to `theme.toml` in your config folder and edit
-it. The app reads it on startup (live reloading comes in 0.6.0).
+To change it, copy one of those files to `theme.toml` in your config folder
+and edit it. The app reads it on startup (live reloading comes in 0.6.0).
 
 | Platform | Path |
 |---|---|
@@ -35,13 +38,13 @@ so older theme files keep working.
 | `colors.sidebar` | Channel list, login card |
 | `colors.user_panel` | Your name and status at the bottom of the channel list |
 | `colors.chat` | Message area, server icons that aren't selected |
-| `colors.input` | Message box, reactions |
-| `colors.hover` | Channel entries under the mouse |
-| `colors.selected` | The open channel, your own reactions, separators |
+| `colors.input` | Message box, search fields |
+| `colors.hover` | Channel entries and headings under the mouse |
+| `colors.selected` | The open channel and server indicator, your own reactions, file buttons |
 | `colors.text` | Normal text |
 | `colors.text_strong` | Names, headers, selected entries |
 | `colors.text_muted` | Timestamps, hints, category names |
-| `colors.accent` | Selected server, buttons, attachment names |
+| `colors.accent` | Filled buttons, text buttons, the focused input outline |
 | `colors.accent_text` | Text on accent and danger backgrounds |
 | `colors.danger` | Errors and notices |
 | `colors.warning` | "Reconnecting" status |
@@ -51,10 +54,13 @@ so older theme files keep working.
 | `colors.link` | Links in messages. Optional, defaults to `#00a8fc` |
 | `colors.mention` | Text of @mentions, #channel mentions and @everyone. Optional, defaults to `#c9cdfb` |
 | `colors.mention_background` | Behind mentions. Optional, defaults to `#5865f24d` |
+| `colors.divider` | Separators and the outline of reactions that aren't yours. Optional, defaults to `#1f2023` |
+| `colors.outline` | Outline of text inputs. Optional, defaults to `#938f99` |
+| `colors.message_hover` | Behind the message under the mouse. Optional, defaults to `#2e3035` |
 | `shape.radius` | Corner radius for panels, buttons and inputs |
 | `shape.server_icon` | Size of server icons |
 | `shape.rail_width` | Width of the server list |
 | `shape.sidebar_width` | Width of the channel list |
 | `text.size` | Message text |
 | `text.small` | Timestamps, hints, buttons |
-| `text.header` | Channel and server headers |
+| `text.header` | Channel and server titles in the top bars |

@@ -101,6 +101,8 @@ pub struct Channel {
     pub permission_overwrites: Vec<PermissionOverwrite>,
     #[serde(default)]
     pub last_message_id: Option<Id>,
+    #[serde(default)]
+    pub topic: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -328,6 +330,69 @@ pub struct Attachment {
     pub size: u64,
 }
 
+/// A link preview or a bot's rich embed. Every field is optional; Discord
+/// leaves out whatever an embed doesn't have.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Embed {
+    /// `rich`, `image`, `gifv`, `video`, `link`, `article`, and newer ones.
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub url: Option<String>,
+    /// `0xRRGGBB`.
+    pub color: Option<u32>,
+    pub author: Option<EmbedAuthor>,
+    pub provider: Option<EmbedProvider>,
+    pub footer: Option<EmbedFooter>,
+    pub fields: Vec<EmbedField>,
+    pub image: Option<EmbedMedia>,
+    pub thumbnail: Option<EmbedMedia>,
+    pub video: Option<EmbedMedia>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct EmbedAuthor {
+    pub name: String,
+    pub url: Option<String>,
+    pub proxy_icon_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct EmbedProvider {
+    pub name: Option<String>,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct EmbedFooter {
+    pub text: String,
+    pub proxy_icon_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct EmbedField {
+    pub name: String,
+    pub value: String,
+    pub inline: bool,
+}
+
+/// An embed's image, thumbnail or video. `url` is the original location;
+/// only `proxy_url` (Discord's media proxy) is ever downloaded.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct EmbedMedia {
+    pub url: Option<String>,
+    pub proxy_url: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Message {
     pub id: Id,
@@ -343,6 +408,8 @@ pub struct Message {
     pub edited_timestamp: Option<String>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub embeds: Vec<Embed>,
     #[serde(default)]
     pub reactions: Vec<Reaction>,
 }
@@ -360,6 +427,9 @@ pub struct MessageUpdate {
     pub edited_timestamp: Option<String>,
     #[serde(default)]
     pub attachments: Option<Vec<Attachment>>,
+    /// Sent on its own when Discord finishes unfurling a link.
+    #[serde(default, deserialize_with = "lenient_option_vec")]
+    pub embeds: Option<Vec<Embed>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -481,9 +551,63 @@ impl Ready {
     }
 }
 
+/// A list where entries that don't parse are dropped instead of failing the
+/// whole object. Embeds come from bots and link previews, so their shape
+/// varies more than anything else Discord sends.
+fn lenient_vec<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    Ok(lenient_option_vec(deserializer)?.unwrap_or_default())
+}
+
+fn lenient_option_vec<'de, D, T>(deserializer: D) -> Result<Option<Vec<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let values: Option<Vec<serde_json::Value>> = Option::deserialize(deserializer)?;
+    Ok(values.map(|values| {
+        values
+            .into_iter()
+            .filter_map(|value| serde_json::from_value(value).ok())
+            .collect()
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embeds_parse_leniently() {
+        let message: Message = serde_json::from_str(
+            r#"{"id":"1","channel_id":"2","timestamp":"2025-01-01T00:00:00+00:00",
+                "author":{"id":"3","username":"bot"},
+                "embeds":[
+                    {"type":"rich","title":"Hi","color":16711680,
+                     "fields":[{"name":"a","value":"b","inline":true}],
+                     "thumbnail":{"url":"https://example.com/a.png",
+                                  "proxy_url":"https://images-ext-1.discordapp.net/x","width":80,"height":80}},
+                    {"title":["not","a","string"]},
+                    {"type":"image","url":null,"description":null}
+                ]}"#,
+        )
+        .unwrap();
+        assert_eq!(message.embeds.len(), 2);
+        let rich = &message.embeds[0];
+        assert_eq!(rich.color, Some(0xff0000));
+        assert!(rich.fields[0].inline);
+        assert_eq!(rich.thumbnail.as_ref().and_then(|t| t.width), Some(80));
+        assert_eq!(message.embeds[1].kind.as_deref(), Some("image"));
+
+        let update: MessageUpdate =
+            serde_json::from_str(r#"{"id":"1","channel_id":"2","embeds":[]}"#).unwrap();
+        assert_eq!(update.embeds.map(|e| e.len()), Some(0));
+        let update: MessageUpdate = serde_json::from_str(r#"{"id":"1","channel_id":"2"}"#).unwrap();
+        assert!(update.embeds.is_none());
+    }
 
     #[test]
     fn guild_name_from_either_shape() {

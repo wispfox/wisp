@@ -81,3 +81,11 @@ never contain your token.
 - [docs/platforms.md](docs/platforms.md): Windows/Linux notes
 - [docs/themes.md](docs/themes.md): theme file format
 - [CHANGELOG.md](CHANGELOG.md)
+
+## Credits
+
+- Interface icons: [Material Symbols](https://github.com/google/material-design-icons)
+  by Google, Apache License 2.0 ([license and list](crates/app/icons/README.md)).
+- Interface font: [Roboto](https://github.com/googlefonts/roboto-classic) by
+  the Roboto Project Authors, SIL Open Font License 1.1
+  ([license](crates/app/fonts/OFL.txt)).

@@ -6,17 +6,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use iced::font::Weight;
 use iced::task::{self, Task};
 use iced::widget::image::Handle;
 use iced::widget::operation::RelativeOffset;
 use iced::widget::scrollable::Viewport;
 use iced::widget::tooltip::Position;
 use iced::widget::{
-    button, center, column, container, image, keyed_column, operation, row, scrollable, text,
-    text_input, tooltip, Column, Id, Space,
+    button, center, column, container, image, keyed_column, mouse_area, operation, row, scrollable,
+    stack, text, text_input, tooltip, Column, Id, Space,
 };
-use iced::{Center, Element, Fill, Font, Subscription};
+use iced::{Center, Color, Element, Fill, Font, Subscription};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 use wisp_core::cdn::{self, Cdn};
@@ -26,13 +25,17 @@ use wisp_core::http::Http;
 use wisp_core::markdown::{self, Block, SpanKind};
 use wisp_core::model::{
     Attachment, Channel, ChannelKind, GuildEmoji, Id as DiscordId, Message as ChatMessage, User,
+    VoiceState,
 };
 use wisp_core::store::Store;
 use wisp_core::text::clean;
 use wisp_core::Error;
 
 use crate::app::Message;
+use crate::embed;
+use crate::icons::{self, Icon};
 use crate::images::Images;
+use crate::picker;
 use crate::rich;
 use crate::tasks::{self, Session, PAGE_SIZE};
 use crate::theme::{self, Tokens};
@@ -40,6 +43,11 @@ use crate::theme::{self, Tokens};
 /// Messages rendered at once. Scrolling to the top shows more, so long
 /// channels don't lay out thousands of messages.
 const SHOWN_STEP: usize = 50;
+/// Material top app bar height.
+const HEADER_HEIGHT: f32 = 64.0;
+/// Material navigation drawer sizes.
+const DRAWER_HEADER: f32 = 56.0;
+const DRAWER_ITEM: f32 = 48.0;
 /// Avatar size on screen, and the size fetched (sharper on high-DPI screens).
 const AVATAR: f32 = 40.0;
 const AVATAR_FETCH: u16 = 80;
@@ -73,10 +81,7 @@ const PAGE_COOLDOWN: Duration = Duration::from_millis(300);
 /// Message id to the content it was parsed from and the result.
 type MarkdownCache = RefCell<HashMap<DiscordId, (String, Rc<Vec<Block>>)>>;
 
-const BOLD: Font = Font {
-    weight: Weight::Bold,
-    ..Font::DEFAULT
-};
+use crate::theme::BOLD;
 
 #[derive(Debug, Clone)]
 pub enum Msg {
@@ -106,6 +111,23 @@ pub enum Msg {
         url: String,
         result: Result<Vec<u8>, String>,
     },
+    TogglePicker,
+    HoverRail {
+        key: String,
+        inside: bool,
+    },
+    HoverMessage {
+        id: DiscordId,
+        inside: bool,
+    },
+    ToggleCategory(DiscordId),
+    ToggleUserMenu,
+    PickerSearch(String),
+    PickerTab(picker::Tab),
+    PickEmoji(picker::Choice),
+    PickerHover(picker::Choice),
+    PickerScrolled(Viewport),
+    AcceptSuggestion(picker::Choice),
     Logout,
 }
 
@@ -156,6 +178,14 @@ pub struct Chat {
     /// `view` only gets `&self`, hence the `RefCell`.
     markdown: MarkdownCache,
     images: Images,
+    picker: picker::Picker,
+    /// Server rail entry (guild id or "home") and message under the mouse.
+    hovered_rail: Option<String>,
+    hovered_message: Option<DiscordId>,
+    /// Categories folded shut in the channel list.
+    collapsed: HashSet<DiscordId>,
+    /// The small menu above the user panel (log out).
+    user_menu: bool,
 }
 
 impl Chat {
@@ -188,6 +218,11 @@ impl Chat {
             markdown: RefCell::new(HashMap::new()),
             // Only fails if the TLS backend can't start, and Http::new above
             // already started the same one.
+            picker: picker::Picker::default(),
+            hovered_rail: None,
+            hovered_message: None,
+            collapsed: HashSet::new(),
+            user_menu: false,
             images: Images::new(Cdn::new().expect("TLS was already initialised")),
         };
         (chat, task)
@@ -219,6 +254,66 @@ impl Chat {
         let task = match msg {
             Msg::ImageLoaded { url, result } => {
                 self.images.loaded(url, result);
+                Task::none()
+            }
+            // An exit can arrive after the next entry's enter, so it only
+            // clears what it set.
+            Msg::HoverRail { key, inside } => {
+                if inside {
+                    self.hovered_rail = Some(key);
+                } else if self.hovered_rail.as_ref() == Some(&key) {
+                    self.hovered_rail = None;
+                }
+                Task::none()
+            }
+            Msg::HoverMessage { id, inside } => {
+                if inside {
+                    self.hovered_message = Some(id);
+                } else if self.hovered_message.as_ref() == Some(&id) {
+                    self.hovered_message = None;
+                }
+                Task::none()
+            }
+            Msg::ToggleCategory(id) => {
+                if !self.collapsed.remove(&id) {
+                    self.collapsed.insert(id);
+                }
+                Task::none()
+            }
+            Msg::ToggleUserMenu => {
+                self.user_menu = !self.user_menu;
+                Task::none()
+            }
+            Msg::TogglePicker => {
+                self.picker.open = !self.picker.open;
+                self.picker.search.clear();
+                // A reopened picker starts at the top, like a fresh list.
+                self.picker.offset = 0.0;
+                Task::none()
+            }
+            Msg::PickerSearch(value) => {
+                self.picker.search = value;
+                picker::reset_scroll(&mut self.picker)
+            }
+            Msg::PickerTab(tab) => match self.channel.clone() {
+                Some(channel) => picker::jump_to(&self.store, &channel, &mut self.picker, tab),
+                None => Task::none(),
+            },
+            Msg::PickerScrolled(viewport) => {
+                picker::scrolled(&mut self.picker, viewport);
+                Task::none()
+            }
+            Msg::PickerHover(choice) => {
+                self.picker.hovered = Some(choice);
+                Task::none()
+            }
+            Msg::PickEmoji(choice) => {
+                self.draft.push_str(&choice.text());
+                self.picker.open = false;
+                Task::none()
+            }
+            Msg::AcceptSuggestion(choice) => {
+                self.draft = picker::accept(&self.draft, &choice);
                 Task::none()
             }
             Msg::GatewayStarted(handle) => {
@@ -354,18 +449,21 @@ impl Chat {
     /// The message text as rendered markdown, parsing it only when it changed.
     /// A message's parsed markdown, from the cache unless the content changed.
     fn parsed(&self, message: &ChatMessage) -> Rc<Vec<Block>> {
+        self.parsed_text(message.id.clone(), &message.content)
+    }
+
+    /// Parses markdown, cached under `key` (a message id, or a message id
+    /// plus a suffix for its embeds) until the source changes.
+    fn parsed_text(&self, key: String, source: &str) -> Rc<Vec<Block>> {
         let mut cache = self.markdown.borrow_mut();
-        match cache.get(&message.id) {
-            Some((content, blocks)) if *content == message.content => Rc::clone(blocks),
+        match cache.get(&key) {
+            Some((cached, blocks)) if cached == source => Rc::clone(blocks),
             _ => {
                 if cache.len() > MARKDOWN_CACHE_LIMIT {
                     cache.clear();
                 }
-                let blocks = Rc::new(markdown::parse(&clean(&message.content)));
-                cache.insert(
-                    message.id.clone(),
-                    (message.content.clone(), Rc::clone(&blocks)),
-                );
+                let blocks = Rc::new(markdown::parse(&clean(source)));
+                cache.insert(key, (source.to_owned(), Rc::clone(&blocks)));
                 blocks
             }
         }
@@ -381,6 +479,9 @@ impl Chat {
             for message in all[start..].iter().rev() {
                 urls.push(cdn::avatar_url(&message.author, AVATAR_FETCH));
                 urls.extend(message.attachments.iter().filter_map(cdn::preview_url));
+                for e in &message.embeds {
+                    urls.extend(embed::media(e).urls());
+                }
                 urls.extend(
                     message
                         .reactions
@@ -396,6 +497,12 @@ impl Chat {
                     }
                 }
             }
+            urls.extend(picker::wanted_images(
+                &self.store,
+                channel,
+                &self.picker,
+                &self.draft,
+            ));
         }
         for guild in self.store.guilds() {
             if let Some(url) = guild
@@ -406,12 +513,75 @@ impl Chat {
                 urls.push(url);
             }
         }
+        // Avatars in the sidebar: yours, DM recipients and people in voice.
+        urls.push(cdn::avatar_url(&self.me, AVATAR_FETCH));
+        match self.guild.as_deref() {
+            None => {
+                for dm in self.store.dms() {
+                    if let [only] = dm.recipients.as_slice() {
+                        urls.push(cdn::avatar_url(only, AVATAR_FETCH));
+                    }
+                }
+            }
+            Some(guild) => {
+                for channel in self.store.guild_channels(guild) {
+                    for state in self.store.voice_members(&channel.id) {
+                        let user = state
+                            .member
+                            .as_ref()
+                            .and_then(|m| m.user.as_ref())
+                            .or_else(|| self.store.user(&state.user_id));
+                        if let Some(user) = user {
+                            urls.push(cdn::avatar_url(user, AVATAR_FETCH));
+                        }
+                    }
+                }
+            }
+        }
         for url in urls {
             self.images.want(url);
         }
     }
 
+    /// The message's text and its embeds.
     fn message_body<'a>(
+        &self,
+        message: &ChatMessage,
+        guild_id: Option<&str>,
+        tokens: &'a Tokens,
+    ) -> Option<Element<'a, Message>> {
+        let text = self.message_text(message, guild_id, tokens);
+        let visible: Vec<_> = message
+            .embeds
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| embed::is_visible(e, &embed::media(e)))
+            .collect();
+        if visible.is_empty() {
+            return text;
+        }
+        let rich = rich::Context {
+            store: &self.store,
+            tokens,
+            guild_id,
+            message_id: &message.id,
+            revealed: &self.revealed,
+        };
+        let parse = |key: String, source: &str| self.parsed_text(key, source);
+        let ctx = embed::Context {
+            rich: &rich,
+            images: &self.images,
+            parse: &parse,
+            content: &message.content,
+        };
+        let mut col = Column::new().spacing(8).width(Fill).push(text);
+        for (index, e) in visible {
+            col = col.push(embed::view(e, index, &ctx));
+        }
+        Some(col.into())
+    }
+
+    fn message_text<'a>(
         &self,
         message: &ChatMessage,
         guild_id: Option<&str>,
@@ -606,6 +776,14 @@ impl Chat {
         let Some(channel) = self.channel.clone() else {
             return Task::none();
         };
+        // While suggestions are open, Enter picks the first one, like Discord.
+        if let Some(first) = picker::suggestions(&self.store, &channel, &self.draft)
+            .into_iter()
+            .next()
+        {
+            self.draft = picker::accept(&self.draft, &first);
+            return Task::none();
+        }
         let typed = self.draft.trim().to_owned();
         if typed.is_empty() || !self.store.can_send(&channel) {
             return Task::none();
@@ -644,54 +822,73 @@ impl Chat {
     fn server_rail<'a>(&'a self, tokens: &'a Tokens) -> Element<'a, Message> {
         let c = tokens.colors;
         let s = tokens.shape;
-        let icon = |label: String,
-                    picture: Option<Handle>,
-                    name: String,
-                    selected: bool,
-                    on_press: Msg| {
-            let face: Element<'a, Message> = match picture {
-                // Round normally, rounded square when selected, like the
-                // initials buttons.
-                Some(handle) => image(handle)
+        let entry = |key: String, face: Face, name: String, selected: bool, on_press: Msg| {
+            let hovered = self.hovered_rail.as_deref() == Some(key.as_str());
+            let active = selected || hovered;
+            let face: Element<'a, Message> = match face {
+                // Material's shape change: round at rest, a rounded square
+                // when hovered or active.
+                Face::Picture(handle) => image(handle)
                     .width(s.server_icon)
                     .height(s.server_icon)
-                    .border_radius(if selected {
-                        s.radius * 2.0
+                    .border_radius(if active {
+                        s.radius + 4.0
                     } else {
                         s.server_icon / 2.0
                     })
                     .into(),
-                None => center(text(label).size(tokens.text.small).font(BOLD)).into(),
+                Face::Initials(label) => {
+                    center(text(label).size(tokens.text.small).font(BOLD)).into()
+                }
+                Face::Icon(kind) => center(icons::icon(
+                    kind,
+                    24.0,
+                    if active { c.text_strong } else { c.text_muted },
+                ))
+                .into(),
             };
-            tooltip(
+            let button = tooltip(
                 button(face)
                     .width(s.server_icon)
                     .height(s.server_icon)
                     .padding(0)
                     .style(theme::server_button(c, s.server_icon, s.radius, selected))
                     .on_press(Message::Chat(on_press)),
-                container(text(name).color(c.text_strong))
-                    .padding([6, 10])
-                    .style(theme::rounded_panel(c.rail, c.text_strong, s.radius)),
+                container(text(name).size(tokens.text.small - 2.0))
+                    .padding([4, 8])
+                    .style(theme::tooltip(c)),
                 Position::Right,
-            )
+            );
+            // The active destination sits on Material's tonal indicator.
+            let indicator = container(button)
+                .padding(4)
+                .style(move |_| container::Style {
+                    background: selected.then(|| c.selected.into()),
+                    border: iced::Border::default().rounded(s.radius + 8.0),
+                    ..container::Style::default()
+                });
+            mouse_area(container(indicator).center_x(Fill))
+                .on_enter(Message::Chat(Msg::HoverRail {
+                    key: key.clone(),
+                    inside: true,
+                }))
+                .on_exit(Message::Chat(Msg::HoverRail { key, inside: false }))
         };
 
-        let mut rail = Column::new()
-            .spacing(8)
-            .padding([12, 0])
-            .align_x(Center)
-            .width(Fill);
-        rail = rail.push(icon(
-            "DM".into(),
-            None,
+        let mut rail = Column::new().spacing(8).padding([12, 0]).width(Fill);
+        rail = rail.push(entry(
+            "home".into(),
+            Face::Icon(Icon::Chat),
             "Direct Messages".into(),
             self.guild.is_none(),
             Msg::SelectHome,
         ));
         rail = rail.push(
-            container(Space::new().width(32).height(2))
-                .style(theme::rounded_panel(c.selected, c.text, 1.0)),
+            container(
+                container(Space::new().width(32).height(2))
+                    .style(theme::rounded_panel(c.divider, c.text, 1.0)),
+            )
+            .center_x(Fill),
         );
         for guild in self.store.guilds() {
             let name = clean(&guild.name).into_owned();
@@ -700,16 +897,20 @@ impl Chat {
                 .as_deref()
                 .and_then(|hash| cdn::guild_icon_url(&guild.id, hash, ICON_FETCH))
                 .and_then(|url| self.images.get(&url).cloned());
-            rail = rail.push(icon(
-                initials(&name),
-                picture,
+            let face = match picture {
+                Some(handle) => Face::Picture(handle),
+                None => Face::Initials(initials(&name)),
+            };
+            rail = rail.push(entry(
+                guild.id.clone(),
+                face,
                 name,
                 self.guild.as_deref() == Some(guild.id.as_str()),
                 Msg::SelectGuild(guild.id.clone()),
             ));
         }
 
-        container(scrollable(rail).height(Fill))
+        container(scrollable(rail).height(Fill).direction(thin_scrollbar()))
             .width(s.rail_width)
             .height(Fill)
             .style(theme::panel(c.rail, c.text))
@@ -725,15 +926,19 @@ impl Chat {
                 .guild(id)
                 .map(|g| clean(&g.name).into_owned())
                 .unwrap_or_default(),
-            None => "Direct Messages".to_owned(),
+            None => "Direct messages".to_owned(),
         };
+        // Material's navigation drawer headline.
         let header = container(
             text(title)
-                .size(tokens.text.header)
+                .size(tokens.text.size)
                 .font(BOLD)
-                .color(c.text_strong),
+                .color(c.text)
+                .wrapping(iced::widget::text::Wrapping::None),
         )
-        .padding([14, 16])
+        .height(DRAWER_HEADER)
+        .padding([0, 28])
+        .align_y(Center)
         .width(Fill);
 
         let list = match &self.guild {
@@ -741,40 +946,62 @@ impl Chat {
             None => self.dm_list(tokens),
         };
 
-        container(
-            column![
-                header,
-                scrollable(list).height(Fill),
-                self.user_panel(tokens)
-            ]
-            .height(Fill),
-        )
-        .width(s.sidebar_width)
-        .height(Fill)
-        .style(theme::panel(c.sidebar, c.text))
-        .into()
+        let mut panel = column![
+            header,
+            scrollable(list).height(Fill).direction(thin_scrollbar()),
+        ];
+        if self.user_menu {
+            // Material's menu: a raised surface with full-width items.
+            panel = panel.push(
+                container(
+                    container(
+                        button(text("Log out").size(tokens.text.small).color(c.danger))
+                            .width(Fill)
+                            .padding([14, 12])
+                            .style(theme::nav_button(c, 0.0, false))
+                            .on_press(Message::Chat(Msg::Logout)),
+                    )
+                    .padding([8, 0])
+                    .width(Fill)
+                    .style(theme::elevated(c, c.user_panel, 4.0)),
+                )
+                .padding([4, 12]),
+            );
+        }
+        panel = panel.push(self.user_panel(tokens));
+
+        container(panel.height(Fill))
+            .width(s.sidebar_width)
+            .height(Fill)
+            .style(theme::panel(c.sidebar, c.text))
+            .into()
     }
 
     fn channel_button<'a>(
         &self,
         tokens: &'a Tokens,
-        prefix: &'static str,
+        leading: Element<'a, Message>,
         label: String,
         id: &DiscordId,
     ) -> Element<'a, Message> {
         let c = tokens.colors;
         let selected = self.channel.as_ref() == Some(id);
+        // Material's drawer item: 48 px tall with a full pill when active.
         button(
             row![
-                text(prefix).color(c.text_muted).size(tokens.text.small),
-                text(label).size(tokens.text.size)
+                leading,
+                text(label)
+                    .size(tokens.text.small)
+                    .font(if selected { BOLD } else { theme::FONT })
+                    .wrapping(iced::widget::text::Wrapping::None)
             ]
-            .spacing(8)
+            .spacing(12)
             .align_y(Center),
         )
         .width(Fill)
-        .padding([6, 8])
-        .style(theme::nav_button(c, tokens.shape.radius / 2.0, selected))
+        .height(DRAWER_ITEM)
+        .padding([0, 16])
+        .style(theme::nav_button(c, DRAWER_ITEM / 2.0, selected))
         .on_press(Message::Chat(Msg::SelectChannel(id.clone())))
         .into()
     }
@@ -782,45 +1009,68 @@ impl Chat {
     fn guild_channel_list<'a>(&'a self, guild: &str, tokens: &'a Tokens) -> Element<'a, Message> {
         let c = tokens.colors;
         let channels = self.store.guild_channels(guild);
-        let mut list = Column::new().spacing(2).padding([0, 8]);
+        let mut list = Column::new().spacing(2).padding([8, 8]);
+        let mut collapsed = false;
         for (i, channel) in channels.iter().enumerate() {
             match channel.kind {
                 ChannelKind::Category => {
+                    collapsed = self.collapsed.contains(&channel.id);
                     let has_visible = channels[i + 1..]
                         .iter()
                         .take_while(|c| c.kind != ChannelKind::Category)
                         .any(|c| self.store.can_view(&c.id));
                     if has_visible {
+                        let chevron = if collapsed {
+                            Icon::ChevronRight
+                        } else {
+                            Icon::ChevronDown
+                        };
+                        // Material's section heading, with the expand
+                        // chevron on the right.
                         list = list.push(
                             container(
-                                text(clean(&channel.label()).to_uppercase())
-                                    .size(tokens.text.small - 1.0)
-                                    .font(BOLD)
-                                    .color(c.text_muted),
+                                button(
+                                    row![
+                                        text(clean(&channel.label()).into_owned())
+                                            .size(tokens.text.small)
+                                            .font(BOLD)
+                                            .width(Fill)
+                                            .wrapping(iced::widget::text::Wrapping::None),
+                                        icons::icon(chevron, 20.0, c.text_muted),
+                                    ]
+                                    .align_y(Center),
+                                )
+                                .width(Fill)
+                                .height(40)
+                                .padding([0, 16])
+                                .style(theme::nav_button(c, 20.0, false))
+                                .on_press(Message::Chat(Msg::ToggleCategory(channel.id.clone()))),
                             )
-                            .padding([12, 4]),
+                            .padding(iced::Padding {
+                                top: 12.0,
+                                ..iced::Padding::ZERO
+                            }),
                         );
                     }
                 }
                 _ if !self.store.can_view(&channel.id) => {}
+                // A collapsed category still shows the open channel, like Discord.
+                _ if collapsed && self.channel.as_ref() != Some(&channel.id) => {}
                 ChannelKind::GuildVoice | ChannelKind::Stage => {
                     list = list.push(self.channel_button(
                         tokens,
-                        "vc",
+                        icons::icon(Icon::Speaker, 20.0, c.text_muted),
                         clean(&channel.label()).into_owned(),
                         &channel.id,
                     ));
-                    for name in self.voice_member_names(channel) {
-                        list = list.push(
-                            container(text(name).size(tokens.text.small).color(c.text_muted))
-                                .padding([1, 36]),
-                        );
+                    for state in self.store.voice_members(&channel.id) {
+                        list = list.push(self.voice_member(state, tokens));
                     }
                 }
                 kind if kind.is_text() => {
                     list = list.push(self.channel_button(
                         tokens,
-                        "#",
+                        icons::icon(Icon::Hash, 20.0, c.text_muted),
                         clean(&channel.label()).into_owned(),
                         &channel.id,
                     ));
@@ -832,11 +1082,27 @@ impl Chat {
     }
 
     fn dm_list<'a>(&'a self, tokens: &'a Tokens) -> Element<'a, Message> {
-        let mut list = Column::new().spacing(2).padding([0, 8]);
+        let c = tokens.colors;
+        let mut list = Column::new().spacing(2).padding([8, 8]);
+        list = list.push(
+            container(
+                text("Conversations")
+                    .size(tokens.text.small)
+                    .font(BOLD)
+                    .color(c.text_muted),
+            )
+            .height(40)
+            .padding([0, 16])
+            .align_y(Center),
+        );
         for dm in self.store.dms() {
+            let leading = match dm.recipients.as_slice() {
+                [only] => avatar(only, 32.0, &self.images, tokens),
+                _ => initials_circle(&initials(&dm.label()), 32.0, tokens),
+            };
             list = list.push(self.channel_button(
                 tokens,
-                "@",
+                leading,
                 clean(&dm.label()).into_owned(),
                 &dm.id,
             ));
@@ -844,56 +1110,108 @@ impl Chat {
         list.into()
     }
 
-    fn voice_member_names(&self, channel: &Channel) -> Vec<String> {
-        self.store
-            .voice_members(&channel.id)
-            .iter()
-            .map(|state| {
-                let user = state
-                    .member
-                    .as_ref()
-                    .and_then(|m| m.user.as_ref())
-                    .or_else(|| self.store.user(&state.user_id));
-                let name =
-                    user.map_or_else(|| state.user_id.clone(), |u| u.display_name().to_owned());
-                let suffix = if state.self_deaf || state.deaf {
-                    " (deafened)"
-                } else if state.self_mute || state.mute {
-                    " (muted)"
-                } else {
-                    ""
-                };
-                format!("{}{suffix}", clean(&name))
+    /// Who's in a voice channel, as listed under it.
+    fn voice_member<'a>(&self, state: &VoiceState, tokens: &'a Tokens) -> Element<'a, Message> {
+        let c = tokens.colors;
+        let user = state
+            .member
+            .as_ref()
+            .and_then(|m| m.user.as_ref())
+            .or_else(|| self.store.user(&state.user_id));
+        let name = user.map_or_else(|| state.user_id.clone(), |u| u.display_name().to_owned());
+        let leading = match user {
+            Some(user) => avatar(user, 24.0, &self.images, tokens),
+            None => initials_circle("?", 24.0, tokens),
+        };
+        let mut line = row![
+            leading,
+            text(clean(&name).into_owned())
+                .size(tokens.text.small + 1.0)
+                .color(c.text_muted)
+                .wrapping(iced::widget::text::Wrapping::None)
+                .width(Fill),
+        ]
+        .spacing(8)
+        .align_y(Center);
+        if state.self_deaf || state.deaf {
+            line = line.push(icons::icon(Icon::Headphones, 14.0, c.danger));
+        } else if state.self_mute || state.mute {
+            line = line.push(icons::icon(Icon::Mic, 14.0, c.danger));
+        }
+        container(line)
+            .padding(iced::Padding {
+                top: 2.0,
+                right: 8.0,
+                bottom: 2.0,
+                left: 36.0,
             })
-            .collect()
+            .into()
     }
 
     fn user_panel<'a>(&'a self, tokens: &'a Tokens) -> Element<'a, Message> {
         let c = tokens.colors;
         let (status, color) = match &self.status {
             Status::Connecting => ("Connecting...".to_owned(), c.text_muted),
-            Status::Online => ("Online".to_owned(), c.success),
+            Status::Online => ("Online".to_owned(), c.text_muted),
             Status::Reconnecting(reason) => (format!("Reconnecting ({reason})"), c.warning),
             Status::Offline(reason) => (format!("Disconnected: {reason}"), c.danger),
         };
+        let dot = match &self.status {
+            Status::Online => c.success,
+            Status::Connecting | Status::Reconnecting(_) => c.warning,
+            Status::Offline(_) => c.danger,
+        };
+        // Voice isn't there yet, so these two are shown disabled: Material
+        // draws disabled icons at 38% opacity.
+        let disabled =
+            |kind: Icon| container(icons::icon(kind, 24.0, Color { a: 0.38, ..c.text })).padding(8);
         container(
             row![
+                stack![
+                    avatar(&self.me, 32.0, &self.images, tokens),
+                    container(
+                        container(Space::new().width(10).height(10))
+                            .style(theme::rounded_panel(dot, c.text, 5.0))
+                    )
+                    .padding(2)
+                    .style(theme::rounded_panel(c.user_panel, c.text, 7.0))
+                    .align_right(32)
+                    .align_bottom(32),
+                ],
                 column![
                     text(clean(self.me.display_name()).into_owned())
                         .font(BOLD)
-                        .size(tokens.text.small)
-                        .color(c.text_strong),
-                    text(status).size(tokens.text.small - 1.0).color(color),
+                        .size(tokens.text.small + 1.0)
+                        .color(c.text_strong)
+                        .wrapping(iced::widget::text::Wrapping::None),
+                    text(status)
+                        .size(tokens.text.small - 1.0)
+                        .color(color)
+                        .wrapping(iced::widget::text::Wrapping::None),
                 ]
-                .spacing(2)
+                .spacing(0)
                 .width(Fill),
-                button(text("Log out").size(tokens.text.small))
-                    .style(theme::link_button(c))
-                    .on_press(Message::Chat(Msg::Logout)),
+                disabled(Icon::Mic),
+                disabled(Icon::Headphones),
+                button(icons::icon(
+                    Icon::Gear,
+                    24.0,
+                    if self.user_menu {
+                        c.text_strong
+                    } else {
+                        c.text_muted
+                    }
+                ))
+                .padding(8)
+                .style(theme::icon_button(c, self.user_menu))
+                .on_press(Message::Chat(Msg::ToggleUserMenu)),
             ]
+            .spacing(4)
             .align_y(Center),
         )
-        .padding([10, 12])
+        .height(64)
+        .padding([0, 12])
+        .align_y(Center)
         .width(Fill)
         .style(theme::panel(c.user_panel, c.text))
         .into()
@@ -908,25 +1226,38 @@ impl Chat {
             .as_deref()
             .and_then(|id| self.store.channel(id));
         if let Some(channel) = channel {
-            let prefix = match channel.kind {
-                ChannelKind::Dm | ChannelKind::GroupDm => "@",
-                ChannelKind::GuildVoice | ChannelKind::Stage => "vc",
-                _ => "#",
+            let leading: Element<'a, Message> = match channel.kind {
+                ChannelKind::Dm | ChannelKind::GroupDm => {
+                    text("@").size(22).color(c.text_muted).into()
+                }
+                ChannelKind::GuildVoice | ChannelKind::Stage => {
+                    icons::icon(Icon::Speaker, 24.0, c.text_muted)
+                }
+                _ => icons::icon(Icon::Hash, 24.0, c.text_muted),
             };
+            // Material's top app bar: the title, with the topic as a second
+            // line underneath when there is one.
+            let mut titles = column![text(clean(&channel.label()).into_owned())
+                .size(tokens.text.header)
+                .color(c.text)
+                .wrapping(iced::widget::text::Wrapping::None)]
+            .spacing(0);
+            if let Some(topic) = channel.topic.as_deref().filter(|t| !t.trim().is_empty()) {
+                let first_line = topic.lines().next().unwrap_or_default();
+                titles = titles.push(
+                    text(clean(first_line).into_owned())
+                        .size(tokens.text.small - 1.0)
+                        .color(c.text_muted)
+                        .wrapping(iced::widget::text::Wrapping::None),
+                );
+            }
             area = area.push(
-                container(
-                    row![
-                        text(prefix).color(c.text_muted),
-                        text(clean(&channel.label()).into_owned())
-                            .font(BOLD)
-                            .size(tokens.text.header)
-                            .color(c.text_strong),
-                    ]
-                    .spacing(8)
-                    .align_y(Center),
-                )
-                .padding([14, 16])
-                .width(Fill),
+                container(row![leading, titles].spacing(16).align_y(Center))
+                    .height(HEADER_HEIGHT)
+                    .padding([0, 16])
+                    .align_y(Center)
+                    .width(Fill)
+                    .clip(true),
             );
         }
 
@@ -1020,14 +1351,14 @@ impl Chat {
 
     fn voice_view<'a>(&'a self, channel: &Channel, tokens: &'a Tokens) -> Element<'a, Message> {
         let c = tokens.colors;
-        let members = self.voice_member_names(channel);
-        let mut col = column![].spacing(8).align_x(Center);
+        let members = self.store.voice_members(&channel.id);
+        let mut col = column![].spacing(8).align_x(Center).width(280);
         if members.is_empty() {
             col = col.push(text("Nobody is in this voice channel.").color(c.text_muted));
         } else {
             col = col.push(text("In the call:").color(c.text_muted));
-            for name in members {
-                col = col.push(text(name).color(c.text));
+            for state in members {
+                col = col.push(self.voice_member(state, tokens));
             }
         }
         col = col.push(
@@ -1044,15 +1375,21 @@ impl Chat {
         tokens: &'a Tokens,
     ) -> Element<'a, Message> {
         let c = tokens.colors;
-        let s = tokens.shape;
         let all: Vec<&ChatMessage> = self.store.messages(&channel.id).collect();
         let start = all.len().saturating_sub(self.shown);
 
         // Keyed by message id so iced keeps each message's laid-out text when
         // older messages are added above it, instead of redoing all of them.
+        // Horizontal padding lives on each message, so the hover background
+        // reaches the edges like Discord's.
         let mut list = keyed_column(std::iter::empty())
-            .spacing(2)
-            .padding([8, 16])
+            .spacing(0)
+            .padding(iced::Padding {
+                top: 8.0,
+                right: 0.0,
+                bottom: 16.0,
+                left: 0.0,
+            })
             .width(Fill);
         if start == 0 && self.exhausted.contains(&channel.id) {
             list = list.push(
@@ -1064,21 +1401,22 @@ impl Chat {
                     ))
                     .color(c.text_muted),
                 )
-                .padding([16, 0]),
+                .padding([16, 16]),
             );
         } else if self.loading_older {
             list = list.push(
                 HEADER_KEY,
-                container(text("Loading older messages...").color(c.text_muted)).padding([16, 0]),
+                container(text("Loading older messages...").color(c.text_muted)).padding([16, 16]),
             );
         }
         let mut previous = start.checked_sub(1).map(|i| all[i]);
         for message in &all[start..] {
             let key = message.id.parse().unwrap_or(HEADER_KEY);
             let body = self.message_body(message, channel.guild_id.as_deref(), tokens);
+            let hovered = self.hovered_message.as_deref() == Some(message.id.as_str());
             list = list.push(
                 key,
-                message_view(message, previous, body, &self.images, tokens),
+                message_view(message, previous, body, hovered, &self.images, tokens),
             );
             previous = Some(message);
         }
@@ -1087,6 +1425,7 @@ impl Chat {
             .id(Id::new(MESSAGES))
             .anchor_bottom()
             .on_scroll(|viewport| Message::Chat(Msg::Scrolled(viewport)))
+            .direction(thin_scrollbar())
             .height(Fill)
             .width(Fill);
 
@@ -1098,36 +1437,115 @@ impl Chat {
         .padding([2, 16])
         .height(22);
 
-        let input: Element<'a, Message> = if self.store.can_send(&channel.id) {
-            text_input(&format!("Message {}", clean(&channel.label())), &self.draft)
-                .on_input(|value| Message::Chat(Msg::DraftChanged(value)))
-                .on_submit(Message::Chat(Msg::Send))
-                .padding(12)
-                .size(tokens.text.size)
-                .style(theme::input(c, s.radius))
-                .into()
+        let can_send = self.store.can_send(&channel.id);
+        let input: Element<'a, Message> = if can_send {
+            let prefix = match channel.kind {
+                ChannelKind::Dm | ChannelKind::GroupDm => "@",
+                _ => "#",
+            };
+            // A pill-shaped bar with the attach button on the left and the
+            // emoji button on the right.
+            container(
+                row![
+                    // Uploads come later; shown for the familiar layout.
+                    container(icons::icon(
+                        Icon::PlusCircle,
+                        24.0,
+                        Color {
+                            a: 0.5,
+                            ..c.text_muted
+                        }
+                    ))
+                    .padding([0, 4]),
+                    text_input(
+                        &format!("Message {prefix}{}", clean(&channel.label())),
+                        &self.draft
+                    )
+                    .on_input(|value| Message::Chat(Msg::DraftChanged(value)))
+                    .on_submit(Message::Chat(Msg::Send))
+                    .padding([11, 0])
+                    .size(tokens.text.size)
+                    .style(theme::bare_input(c)),
+                    button(icons::icon(
+                        Icon::Smile,
+                        24.0,
+                        if self.picker.open {
+                            c.text_strong
+                        } else {
+                            c.text_muted
+                        }
+                    ))
+                    .padding(8)
+                    .style(theme::icon_button(c, self.picker.open))
+                    .on_press(Message::Chat(Msg::TogglePicker)),
+                ]
+                .spacing(8)
+                .align_y(Center),
+            )
+            .height(56)
+            .align_y(Center)
+            .padding([0, 8])
+            .width(Fill)
+            .style(theme::rounded_panel(c.input, c.text, 28.0))
+            .into()
         } else {
             container(
                 text("You don't have permission to send messages in this channel.")
                     .color(c.text_muted),
             )
-            .padding(12)
+            .padding([16, 24])
             .width(Fill)
-            .style(theme::rounded_panel(c.input, c.text_muted, s.radius))
+            .style(theme::rounded_panel(c.input, c.text_muted, 28.0))
             .into()
         };
 
-        column![
+        let mut composer = Column::new().spacing(6);
+        if can_send {
+            let suggestions = picker::suggestions(&self.store, &channel.id, &self.draft);
+            if !suggestions.is_empty() {
+                composer =
+                    composer.push(picker::suggestions_view(&suggestions, &self.images, tokens));
+            }
+        }
+        composer = composer.push(input);
+
+        let body = column![
             messages,
-            typing,
-            container(input).padding(iced::Padding {
+            container(composer).padding(iced::Padding {
                 top: 0.0,
                 right: 16.0,
-                bottom: 16.0,
+                bottom: 0.0,
                 left: 16.0,
-            })
+            }),
+            typing,
         ]
-        .height(Fill)
+        .height(Fill);
+
+        if !(can_send && self.picker.open) {
+            return body.into();
+        }
+        // The picker floats above the message box on the right, like
+        // Discord's popup. Clicking anywhere else closes it.
+        stack![
+            body,
+            mouse_area(Space::new().width(Fill).height(Fill))
+                .on_press(Message::Chat(Msg::TogglePicker)),
+            container(picker::view(
+                &self.store,
+                &channel.id,
+                &self.picker,
+                &self.images,
+                tokens,
+            ))
+            .align_right(Fill)
+            .align_bottom(Fill)
+            .padding(iced::Padding {
+                top: 0.0,
+                right: 16.0,
+                bottom: 78.0,
+                left: 0.0,
+            }),
+        ]
         .into()
     }
 }
@@ -1136,6 +1554,7 @@ fn message_view<'a>(
     message: &'a ChatMessage,
     previous: Option<&ChatMessage>,
     body: Option<Element<'a, Message>>,
+    hovered: bool,
     images: &Images,
     tokens: &'a Tokens,
 ) -> Element<'a, Message> {
@@ -1151,8 +1570,9 @@ fn message_view<'a>(
             row![
                 text(clean(message.author.display_name()).into_owned())
                     .font(BOLD)
+                    .size(tokens.text.size)
                     .color(c.text_strong),
-                text(sent.map(format_time).unwrap_or_default())
+                text(sent.clone().map(format_time).unwrap_or_default())
                     .size(tokens.text.small - 1.0)
                     .color(c.text_muted),
             ]
@@ -1174,7 +1594,7 @@ fn message_view<'a>(
         col = col.push(attachment_view(attachment, &message.id, images, tokens));
     }
     if !message.reactions.is_empty() {
-        let mut reactions = row![].spacing(4);
+        let mut reactions = row![].spacing(8);
         for reaction in &message.reactions {
             let emoji: Element<'a, Message> = match reaction
                 .emoji
@@ -1197,43 +1617,98 @@ fn message_view<'a>(
                     .spacing(4)
                     .align_y(Center),
                 )
-                .padding([2, 8])
-                .style(theme::rounded_panel(
-                    if reaction.me { c.selected } else { c.input },
-                    c.text,
-                    tokens.shape.radius,
-                )),
+                // Material filter chips: tonal when it's your reaction.
+                .padding([4, 12])
+                .height(32)
+                .align_y(Center)
+                .style(theme::chip(c, reaction.me)),
             );
         }
         col = col.push(reactions);
     }
 
-    // Grouped messages line up with the text of the first one.
+    // Grouped messages line up with the text of the first one, and show
+    // their time in the gutter while hovered.
     let side: Element<'a, Message> = if grouped {
-        Space::new().width(AVATAR).into()
+        let time = if hovered {
+            sent.map(|t| t.strftime("%H:%M").to_string())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        container(text(time).size(11).color(c.text_muted))
+            .width(AVATAR)
+            .center_x(AVATAR)
+            .padding([3, 0])
+            .into()
     } else {
-        avatar(&message.author, images, tokens)
+        avatar(&message.author, AVATAR, images, tokens)
     };
-    container(row![side, col].spacing(12))
-        .padding(iced::Padding {
-            top: if grouped { 0.0 } else { 12.0 },
-            ..iced::Padding::ZERO
-        })
-        .width(Fill)
-        .into()
+    let id = message.id.clone();
+    mouse_area(
+        container(row![side, col].spacing(16))
+            .padding(iced::Padding {
+                top: if grouped { 2.0 } else { 16.0 },
+                right: 16.0,
+                bottom: 2.0,
+                left: 16.0,
+            })
+            .width(Fill)
+            .style(move |_| container::Style {
+                background: hovered.then(|| c.message_hover.into()),
+                ..container::Style::default()
+            }),
+    )
+    .on_enter(Message::Chat(Msg::HoverMessage {
+        id: id.clone(),
+        inside: true,
+    }))
+    .on_exit(Message::Chat(Msg::HoverMessage { id, inside: false }))
+    .into()
 }
 
-fn avatar<'a>(user: &User, images: &Images, tokens: &'a Tokens) -> Element<'a, Message> {
+/// What a server rail entry shows.
+enum Face {
+    Picture(Handle),
+    Initials(String),
+    Icon(Icon),
+}
+
+/// Discord's scrollbars are thin and only there when needed.
+fn thin_scrollbar() -> scrollable::Direction {
+    scrollable::Direction::Vertical(
+        scrollable::Scrollbar::new()
+            .width(4)
+            .scroller_width(4)
+            .margin(2),
+    )
+}
+
+/// A round placeholder with letters, for group DMs and unknown users.
+fn initials_circle<'a>(label: &str, size: f32, tokens: &'a Tokens) -> Element<'a, Message> {
+    let c = tokens.colors;
+    container(
+        text(label.to_owned())
+            .size(size * 0.4)
+            .font(BOLD)
+            .color(c.accent_text),
+    )
+    .center(size)
+    .style(theme::rounded_panel(c.accent, c.accent_text, size / 2.0))
+    .into()
+}
+
+fn avatar<'a>(user: &User, size: f32, images: &Images, tokens: &'a Tokens) -> Element<'a, Message> {
     let c = tokens.colors;
     match images.get(&cdn::avatar_url(user, AVATAR_FETCH)) {
         Some(handle) => image(handle.clone())
-            .width(AVATAR)
-            .height(AVATAR)
-            .border_radius(AVATAR / 2.0)
+            .width(size)
+            .height(size)
+            .border_radius(size / 2.0)
             .into(),
         // Same size as the real thing, so nothing moves when it loads.
-        None => container(Space::new().width(AVATAR).height(AVATAR))
-            .style(theme::rounded_panel(c.input, c.text, AVATAR / 2.0))
+        None => container(Space::new().width(size).height(size))
+            .style(theme::rounded_panel(c.input, c.text, size / 2.0))
             .into(),
     }
 }
@@ -1290,8 +1765,8 @@ fn attachment_view<'a>(
         ))
         .size(tokens.text.small),
     )
-    .padding([6, 10])
-    .style(theme::nav_button(c, tokens.shape.radius / 2.0, false))
+    .padding([10, 24])
+    .style(theme::tonal_button(c))
     .on_press(open)
     .into()
 }

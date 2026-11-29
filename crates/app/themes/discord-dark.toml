@@ -1,5 +1,5 @@
-# Built-in default theme. Copy this file to your config folder as theme.toml
-# to change it (see docs/themes.md).
+# Discord-like theme. Copy this file to your config folder as theme.toml to
+# use it instead of the built-in Material Dark (see docs/themes.md).
 name = "Discord Dark"
 format = 1
 
@@ -24,6 +24,9 @@ qr_background = "#ffffff"
 link = "#00a8fc"
 mention = "#c9cdfb"
 mention_background = "#5865f24d"
+divider = "#1f2023"
+outline = "#4e5058"
+message_hover = "#2e3035"
 
 [shape]
 radius = 8.0
@@ -32,6 +35,6 @@ rail_width = 72.0
 sidebar_width = 240.0
 
 [text]
-size = 15.0
+size = 16.0
 small = 13.0
 header = 16.0

@@ -162,6 +162,32 @@ gives up.
 - Verified on 2026-11-29: avatars, server icons, attachment previews and
   custom emoji load in the app with these URLs.
 
+## Embeds
+
+- Link previews usually aren't in `MESSAGE_CREATE`. Discord unfurls the link
+  afterwards and sends a `MESSAGE_UPDATE` with only `id`, `channel_id`,
+  `guild_id` and `embeds` (no `content`, no `edited_timestamp`), so an
+  update without `content` mustn't clear it, and an update with `embeds`
+  replaces the whole list.
+- Every embed image (`image`, `thumbnail`, `author.icon_url`,
+  `footer.icon_url`) comes with a `proxy_url` on `images-ext-<n>.discordapp.net`
+  (`n` is a small number, 1 and 2 seen so far), which takes the same `width`
+  and `height` parameters as `media.discordapp.net`. Images uploaded to
+  Discord itself proxy through `media.discordapp.net` instead. We only ever
+  fetch the proxy: the original `url` is on the linked site, and fetching it
+  would tell that site the user's IP address.
+- `type` is `rich` for bot embeds and `image`, `gifv`, `video`, `link` or
+  `article` for previews. For `image` and `gifv` previews the picture is in
+  `thumbnail`, not `image`, and the official client shows it big with no
+  card. Videos also put their preview frame in `thumbnail`.
+- `color` is an integer `0xRRGGBB`; it's left out (not `0`) when unset, but
+  we treat `0` as unset too.
+- Not verified against live traffic yet (2026-11-29): everything in this
+  section is what the client is built to expect. Open points are the exact set of
+  `images-ext` host numbers, and whether `width`/`height` are always present
+  on proxied embed media (without them we don't show the image, since the
+  size is needed to reserve space).
+
 ## REST rate limits
 
 - Responses carry `X-RateLimit-Bucket` (a hash shared by routes with the same

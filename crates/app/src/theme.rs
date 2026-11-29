@@ -7,13 +7,28 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use iced::widget::{button, container, text_input};
-use iced::{Background, Border, Color, Theme};
+use iced::{Background, Border, Color, Font, Theme};
 use serde::{Deserialize, Deserializer};
 
 /// The theme format version this build understands.
 pub const FORMAT: u32 = 1;
 
-const DEFAULT_THEME: &str = include_str!("../themes/discord-dark.toml");
+/// Roboto, Material's typeface, bundled so every platform renders the same.
+/// It's a variable font, so one file covers every weight.
+pub const FONT_BYTES: &[u8] = include_bytes!("../fonts/Roboto.ttf");
+/// The interface font. Use this instead of `Font::DEFAULT`, which is the
+/// system's sans-serif.
+pub const FONT: Font = Font::with_name("Roboto");
+/// [`FONT`] in bold.
+pub const BOLD: Font = Font {
+    weight: iced::font::Weight::Bold,
+    ..FONT
+};
+
+const DEFAULT_THEME: &str = include_str!("../themes/material-dark.toml");
+/// Shipped as an alternative and checked by the tests, not used by default.
+#[cfg(test)]
+const DISCORD_THEME: &str = include_str!("../themes/discord-dark.toml");
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Tokens {
@@ -68,6 +83,15 @@ pub struct Colors {
     pub mention: Color,
     #[serde(deserialize_with = "hex", default = "defaults::mention_background")]
     pub mention_background: Color,
+    /// Lines under headers and between panels.
+    #[serde(deserialize_with = "hex", default = "defaults::divider")]
+    pub divider: Color,
+    /// Outlines of text fields and chips.
+    #[serde(deserialize_with = "hex", default = "defaults::outline")]
+    pub outline: Color,
+    /// Behind the message under the mouse.
+    #[serde(deserialize_with = "hex", default = "defaults::message_hover")]
+    pub message_hover: Color,
 }
 
 mod defaults {
@@ -83,6 +107,18 @@ mod defaults {
 
     pub fn mention_background() -> Color {
         Color::from_rgba8(0x58, 0x65, 0xf2, 0.3)
+    }
+
+    pub fn divider() -> Color {
+        Color::from_rgb8(0x1f, 0x20, 0x23)
+    }
+
+    pub fn outline() -> Color {
+        Color::from_rgb8(0x93, 0x8f, 0x99)
+    }
+
+    pub fn message_hover() -> Color {
+        Color::from_rgb8(0x2e, 0x30, 0x35)
     }
 }
 
@@ -257,33 +293,94 @@ pub fn rounded_panel(
     }
 }
 
-/// Sidebar entries and server icons: transparent until hovered or selected.
+/// A panel with square corners on the left, for sitting against a coloured
+/// strip (embeds).
+pub fn side_card(
+    background: Color,
+    text: Color,
+    radius: f32,
+) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(background)),
+        text_color: Some(text),
+        border: Border::default().rounded(iced::border::Radius {
+            top_left: 0.0,
+            top_right: radius,
+            bottom_right: radius,
+            bottom_left: 0.0,
+        }),
+        ..container::Style::default()
+    }
+}
+
+/// Material's state layers: hovering and pressing put a translucent wash of
+/// the content colour over whatever is underneath.
+const HOVER_LAYER: f32 = 0.08;
+const PRESS_LAYER: f32 = 0.12;
+/// Material buttons are 40 px tall with fully rounded ends.
+const PILL: f32 = 20.0;
+
+/// `overlay` at `opacity` on top of `base` (or on its own over nothing).
+fn layer(base: Option<Color>, overlay: Color, opacity: f32) -> Color {
+    match base {
+        Some(base) => Color {
+            r: base.r + (overlay.r - base.r) * opacity,
+            g: base.g + (overlay.g - base.g) * opacity,
+            b: base.b + (overlay.b - base.b) * opacity,
+            a: base.a,
+        },
+        None => Color {
+            a: opacity,
+            ..overlay
+        },
+    }
+}
+
+fn state_layer(base: Option<Color>, content: Color, status: button::Status) -> Option<Color> {
+    match status {
+        button::Status::Hovered => Some(layer(base, content, HOVER_LAYER)),
+        button::Status::Pressed => Some(layer(base, content, PRESS_LAYER)),
+        button::Status::Active | button::Status::Disabled => base,
+    }
+}
+
+/// Navigation drawer items and similar lists: the active one gets the
+/// secondary container, the rest only a state layer.
 pub fn nav_button(
     colors: Colors,
     radius: f32,
     selected: bool,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
-        let background = match (selected, status) {
-            (true, _) => Some(colors.selected),
-            (false, button::Status::Hovered | button::Status::Pressed) => Some(colors.hover),
-            _ => None,
-        };
-        let text_color = if selected || matches!(status, button::Status::Hovered) {
-            colors.text_strong
+        let (base, content) = if selected {
+            (Some(colors.selected), colors.text_strong)
         } else {
-            colors.text_muted
+            (None, colors.text_muted)
+        };
+        // The theme's `hover` colour is the hover state for unselected items,
+        // so themes can tune it; everything else uses computed state layers.
+        let background = match (selected, status) {
+            (false, button::Status::Hovered) => Some(colors.hover),
+            (false, button::Status::Pressed) => {
+                Some(layer(Some(colors.hover), content, HOVER_LAYER))
+            }
+            _ => state_layer(base, content, status),
         };
         button::Style {
             background: background.map(Background::Color),
-            text_color,
+            text_color: if selected || !matches!(status, button::Status::Active) {
+                colors.text_strong
+            } else {
+                content
+            },
             border: Border::default().rounded(radius),
             ..button::Style::default()
         }
     }
 }
 
-/// Round server icons that turn into the accent colour when active.
+/// Navigation rail destinations for servers: a round avatar, which becomes
+/// a rounded square on the secondary container when active.
 pub fn server_button(
     colors: Colors,
     size: f32,
@@ -291,63 +388,151 @@ pub fn server_button(
     selected: bool,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
+        let (base, content) = if selected {
+            (colors.selected, colors.text_strong)
+        } else {
+            (colors.user_panel, colors.text)
+        };
         let active =
             selected || matches!(status, button::Status::Hovered | button::Status::Pressed);
         button::Style {
-            background: Some(Background::Color(if active {
-                colors.accent
-            } else {
-                colors.chat
-            })),
-            text_color: if active {
-                colors.accent_text
-            } else {
-                colors.text
-            },
-            // Discord shows round icons that become rounded squares when active.
-            border: Border::default().rounded(if active { radius * 2.0 } else { size / 2.0 }),
+            background: state_layer(Some(base), content, status).map(Background::Color),
+            text_color: content,
+            border: Border::default().rounded(if active { radius + 4.0 } else { size / 2.0 }),
             ..button::Style::default()
         }
     }
 }
 
+/// Material's filled button.
 pub fn primary_button(
     colors: Colors,
-    radius: f32,
+    _radius: f32,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
-        let background = match status {
-            button::Status::Disabled => colors.selected,
-            button::Status::Hovered | button::Status::Pressed => darken(colors.accent, 0.1),
-            button::Status::Active => colors.accent,
+        let (background, text_color) = match status {
+            button::Status::Disabled => (
+                Color {
+                    a: 0.12,
+                    ..colors.text
+                },
+                Color {
+                    a: 0.38,
+                    ..colors.text
+                },
+            ),
+            _ => (
+                state_layer(Some(colors.accent), colors.accent_text, status)
+                    .unwrap_or(colors.accent),
+                colors.accent_text,
+            ),
         };
         button::Style {
             background: Some(Background::Color(background)),
-            text_color: colors.accent_text,
-            border: Border::default().rounded(radius),
+            text_color,
+            border: Border::default().rounded(PILL),
             ..button::Style::default()
         }
     }
 }
 
-pub fn link_button(colors: Colors) -> impl Fn(&Theme, button::Status) -> button::Style {
+/// Material's filled tonal button, for less important actions.
+pub fn tonal_button(colors: Colors) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| button::Style {
-        background: None,
-        text_color: match status {
-            button::Status::Hovered | button::Status::Pressed => colors.text_strong,
-            _ => colors.text_muted,
-        },
+        background: state_layer(Some(colors.selected), colors.text_strong, status)
+            .map(Background::Color),
+        text_color: colors.text_strong,
+        border: Border::default().rounded(PILL),
         ..button::Style::default()
     }
 }
 
-pub fn input(
+/// Material's text button: primary-coloured text with a state layer.
+pub fn link_button(colors: Colors) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| button::Style {
+        background: state_layer(None, colors.accent, status).map(Background::Color),
+        text_color: colors.accent,
+        border: Border::default().rounded(PILL),
+        ..button::Style::default()
+    }
+}
+
+/// Material's standard icon button: round, with a state layer, and the
+/// secondary container when toggled on.
+pub fn icon_button(colors: Colors, on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let base = on.then_some(colors.selected);
+        let content = if on {
+            colors.text_strong
+        } else {
+            colors.text_muted
+        };
+        button::Style {
+            background: state_layer(base, content, status).map(Background::Color),
+            text_color: content,
+            border: Border::default().rounded(PILL),
+            ..button::Style::default()
+        }
+    }
+}
+
+/// Material's filter chip, for reactions: outlined, or filled with the
+/// secondary container when selected.
+pub fn chip(colors: Colors, selected: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: selected.then_some(Background::Color(colors.selected)),
+        text_color: Some(if selected {
+            colors.text_strong
+        } else {
+            colors.text_muted
+        }),
+        border: Border {
+            color: if selected {
+                Color::TRANSPARENT
+            } else {
+                colors.divider
+            },
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
+/// Material's plain tooltip: inverse colours, small corners.
+pub fn tooltip(colors: Colors) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(colors.text)),
+        text_color: Some(colors.rail),
+        border: Border::default().rounded(4.0),
+        ..container::Style::default()
+    }
+}
+
+/// A raised surface (menus, dialogs, popups) with Material's soft shadow.
+pub fn elevated(
     colors: Colors,
+    background: Color,
     radius: f32,
-) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
+) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(background)),
+        text_color: Some(colors.text),
+        border: Border::default().rounded(radius),
+        shadow: iced::Shadow {
+            color: Color::from_rgba8(0, 0, 0, 0.3),
+            offset: iced::Vector::new(0.0, 4.0),
+            blur_radius: 12.0,
+        },
+        ..container::Style::default()
+    }
+}
+
+/// Material's search bar: a pill on the highest surface, no outline.
+pub fn search_bar(colors: Colors) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
     move |_, _| text_input::Style {
         background: Background::Color(colors.input),
-        border: Border::default().rounded(radius),
+        border: Border::default().rounded(28.0),
         icon: colors.text_muted,
         placeholder: colors.text_muted,
         value: colors.text,
@@ -358,18 +543,59 @@ pub fn input(
     }
 }
 
-fn darken(color: Color, amount: f32) -> Color {
-    Color {
-        r: (color.r - amount).max(0.0),
-        g: (color.g - amount).max(0.0),
-        b: (color.b - amount).max(0.0),
-        a: color.a,
+/// A text input with no box of its own, for inside a styled container.
+pub fn bare_input(colors: Colors) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
+    move |_, _| text_input::Style {
+        background: Background::Color(Color::TRANSPARENT),
+        border: Border::default(),
+        icon: colors.text_muted,
+        placeholder: colors.text_muted,
+        value: colors.text,
+        selection: Color {
+            a: 0.4,
+            ..colors.accent
+        },
+    }
+}
+
+pub fn input(
+    colors: Colors,
+    radius: f32,
+) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
+    // Material's outlined text field: a thin outline that turns primary and
+    // thicker when focused.
+    move |_, status| text_input::Style {
+        background: Background::Color(colors.input),
+        border: match status {
+            text_input::Status::Focused { .. } => Border {
+                color: colors.accent,
+                width: 2.0,
+                radius: radius.into(),
+            },
+            _ => Border {
+                color: colors.outline,
+                width: 1.0,
+                radius: radius.into(),
+            },
+        },
+        icon: colors.text_muted,
+        placeholder: colors.text_muted,
+        value: colors.text,
+        selection: Color {
+            a: 0.4,
+            ..colors.accent
+        },
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discord_theme_parses() {
+        assert_eq!(Tokens::parse(DISCORD_THEME).unwrap().name, "Discord Dark");
+    }
 
     #[test]
     fn builtin_theme_parses() {
@@ -392,11 +618,11 @@ mod tests {
     #[test]
     fn rejects_unusable_sizes() {
         for bad in ["nan", "inf", "-1.0", "0.0", "100000.0"] {
-            let theme = DEFAULT_THEME.replace("size = 15.0", &format!("size = {bad}"));
+            let theme = DEFAULT_THEME.replace("size = 16.0", &format!("size = {bad}"));
             let err = Tokens::parse(&theme).unwrap_err();
             assert!(err.contains("text.size"), "{bad}: {err}");
         }
-        let wide = DEFAULT_THEME.replace("rail_width = 72.0", "rail_width = 5000.0");
+        let wide = DEFAULT_THEME.replace("rail_width = 80.0", "rail_width = 5000.0");
         assert!(Tokens::parse(&wide)
             .unwrap_err()
             .contains("shape.rail_width"));
@@ -404,13 +630,17 @@ mod tests {
 
     #[test]
     fn older_themes_without_new_tokens_still_load() {
+        let optional = ["link", "mention", "divider", "outline", "message_hover"];
         let old: String = DEFAULT_THEME
             .lines()
-            .filter(|l| !l.starts_with("link") && !l.starts_with("mention"))
+            .filter(|l| !optional.iter().any(|token| l.starts_with(token)))
             .collect::<Vec<_>>()
             .join("\n");
         let tokens = Tokens::parse(&old).expect("format 1 themes from 0.3.0 must keep working");
-        assert_eq!(tokens.colors.link, Tokens::builtin().colors.link);
+        assert_eq!(tokens.colors.link, defaults::link());
+        assert_eq!(tokens.colors.divider, defaults::divider());
+        assert_eq!(tokens.colors.outline, defaults::outline());
+        assert_eq!(tokens.colors.message_hover, defaults::message_hover());
     }
 
     fn scratch_dir(name: &str) -> PathBuf {

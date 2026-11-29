@@ -122,6 +122,82 @@ fn literal_len(rest: &str) -> Option<usize> {
     None
 }
 
+pub use emojis::Group;
+
+/// An emoji and the shortcode name to show for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Entry {
+    pub emoji: &'static str,
+    pub name: &'static str,
+}
+
+/// The emoji in a group, in Unicode's order, for browsing.
+pub fn group(group: Group) -> impl Iterator<Item = Entry> {
+    group.emojis().filter_map(|emoji| {
+        Some(Entry {
+            emoji: emoji.as_str(),
+            name: emoji.shortcode()?,
+        })
+    })
+}
+
+/// Emoji whose shortcode matches `query` (with or without colons), best
+/// first: exact names, then names starting with it, then names containing
+/// it, shorter names before longer ones.
+pub fn search(query: &str, limit: usize) -> Vec<Entry> {
+    let query = query.trim().trim_matches(':').to_ascii_lowercase();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let rank = |name: &str| {
+        if name == query {
+            Some(0)
+        } else if name.starts_with(&query) {
+            Some(1)
+        } else if name.contains(&query) {
+            Some(2)
+        } else {
+            None
+        }
+    };
+
+    let mut found: Vec<(u8, Entry)> = Vec::new();
+    for emoji in emojis::iter() {
+        let best = emoji
+            .shortcodes()
+            .filter_map(|name| Some((rank(name)?, name)))
+            .min_by_key(|(rank, name)| (*rank, name.len()));
+        if let Some((rank, name)) = best {
+            found.push((
+                rank,
+                Entry {
+                    emoji: emoji.as_str(),
+                    name,
+                },
+            ));
+        }
+    }
+    for (discord, github) in DISCORD_NAMES {
+        if let (Some(rank), Some(emoji)) = (rank(discord), from_shortcode(github)) {
+            found.push((
+                rank,
+                Entry {
+                    emoji,
+                    name: discord,
+                },
+            ));
+        }
+    }
+    found.sort_by_key(|(rank, entry)| (*rank, entry.name.len(), entry.name));
+    let mut seen = std::collections::HashSet::new();
+    found
+        .into_iter()
+        .map(|(_, entry)| entry)
+        .filter(|entry| seen.insert(entry.emoji))
+        .take(limit)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,6 +304,36 @@ mod tests {
             expand_shortcodes(":sob: :joy:", custom),
             "<:sob:42> \u{1F602}"
         );
+    }
+
+    #[test]
+    fn search_ranks_exact_then_prefix_then_contains() {
+        let names =
+            |query: &str| -> Vec<&str> { search(query, 50).iter().map(|e| e.name).collect() };
+        assert_eq!(search("sob", 5)[0].emoji, SOB);
+        assert_eq!(search(":sob:", 5)[0].emoji, SOB, "colons are ignored");
+        let smile = names("smil");
+        assert!(smile.iter().all(|n| n.contains("smil")));
+        let first_contains = smile
+            .iter()
+            .position(|n| !n.starts_with("smil"))
+            .unwrap_or(smile.len());
+        assert!(smile[..first_contains]
+            .iter()
+            .all(|n| n.starts_with("smil")));
+        assert!(
+            names("slight_sm").contains(&"slight_smile"),
+            "Discord names are searchable"
+        );
+        assert!(search("", 10).is_empty());
+        assert_eq!(search("e", 7).len(), 7, "respects the limit");
+    }
+
+    #[test]
+    fn groups_list_emoji_in_order() {
+        let smileys: Vec<Entry> = group(Group::SmileysAndEmotion).collect();
+        assert!(smileys.len() > 50);
+        assert_eq!(smileys[0].name, "grinning");
     }
 
     #[test]

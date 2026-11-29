@@ -1,7 +1,10 @@
 mod app;
 mod chat;
+mod embed;
+mod icons;
 mod images;
 mod login;
+mod picker;
 mod rich;
 mod tasks;
 mod theme;
@@ -20,6 +23,8 @@ fn main() -> iced::Result {
         .title("Wisp")
         .theme(app::App::theme)
         .subscription(app::App::subscription)
+        .font(theme::FONT_BYTES)
+        .default_font(theme::FONT)
         .window_size((1200.0, 760.0))
         .run()
 }

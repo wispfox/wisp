@@ -114,7 +114,7 @@ per OS selected via `#[cfg(target_os = ...)]`. Everything else is shared.
   font family/sizes, radii, spacing, avatar shape, message density, and
   optional background image. The whole UI reads from these tokens.
 - Hot-reload theme files from a `themes/` folder so editing is instant.
-- Ship a "Discord Dark", "Discord Light" and a compact theme as examples.
+- Ship "Material Dark" (the default), "Discord Dark", a light theme and a compact theme as examples.
 - **Limit (accepted):** with iced, themes restyle the UI but can't freely
   rearrange layout like CSS can. Layout options (e.g. hide member list,
   compact mode, server rail position) are exposed as theme settings instead.
@@ -232,7 +232,7 @@ return to the login screen.
 - [ ] Emoji picker (search, recent, server emoji), and `:` autocomplete in the message box
 - [ ] Twemoji (Discord's emoji look, CC-BY 4.0, from jdecked/twemoji) bundled for big emoji, reactions and the picker; credit it in the README and an About screen. Inside text needs a colour font (Mozilla's Twemoji COLR), only if iced's text engine picks it up reliably
 - [x] Image attachments + async image loading/cache
-- [ ] Embeds (link previews)
+- [x] Embeds (link previews and bot embeds)
 - [ ] Upload files
 
 ### 0.5.0: Polish
