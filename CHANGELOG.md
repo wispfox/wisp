@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-11-29
+
 ### Fixed
 
 - `wispcord-core`: accounts with a lot of servers couldn't connect, because READY (about 20 MB) was bigger than one WebSocket frame may be. The gateway now uses `zlib-stream` compression like the official client, which also cuts the data sent on every login and reconnect (#1)
@@ -78,7 +80,8 @@ All notable changes are listed here. The format follows
 - `wispcord-core`: send the full set of client properties on identify
 - CI on Windows and Linux
 
-[Unreleased]: https://github.com/arctos-afk/wispcord/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/arctos-afk/wispcord/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/arctos-afk/wispcord/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/arctos-afk/wispcord/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/arctos-afk/wispcord/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/arctos-afk/wispcord/releases/tag/v0.1.0
