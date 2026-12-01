@@ -4,7 +4,7 @@
 //! through the query methods. The store doesn't do any I/O; loading older
 //! messages over REST goes through [`Store::insert_history`].
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::gateway::Event;
 use crate::model::{
@@ -503,6 +503,103 @@ impl Store {
         members.sort_by(|a, b| a.user_id.cmp(&b.user_id));
         members
     }
+
+    /// People who can be @mentioned from a channel, as far as we know them,
+    /// most recently seen first: a DM's recipients, or in a server everyone
+    /// seen posting in its channels and everyone in its voice channels. The
+    /// member list (lazy guild subscriptions) would be the full answer.
+    pub fn known_people(&self, channel_id: &str) -> Vec<&User> {
+        let Some(channel) = self.channels.get(channel_id) else {
+            return Vec::new();
+        };
+        let mut people = People {
+            me: self.me.as_ref().map(|me| me.id.as_str()),
+            seen: HashSet::new(),
+            list: Vec::new(),
+        };
+        let Some(guild) = channel.guild_id.as_deref() else {
+            for user in &channel.recipients {
+                people.add(user);
+            }
+            for user in channel
+                .recipient_ids
+                .iter()
+                .filter_map(|id| self.users.get(id))
+            {
+                people.add(user);
+            }
+            return people.list;
+        };
+        // This channel's authors first, newest first, then the rest of the
+        // server's.
+        let in_guild = self
+            .channels
+            .values()
+            .filter(|c| c.guild_id.as_deref() == Some(guild) && c.id != channel.id);
+        for c in std::iter::once(channel).chain(in_guild) {
+            for message in self.messages.get(&c.id).into_iter().flatten().rev() {
+                people.add(&message.author);
+            }
+        }
+        for state in self.voice.get(guild).into_iter().flat_map(|s| s.values()) {
+            if let Some(user) = state
+                .member
+                .as_ref()
+                .and_then(|m| m.user.as_ref())
+                .or_else(|| self.users.get(&state.user_id))
+            {
+                people.add(user);
+            }
+        }
+        people.list
+    }
+
+    /// Roles that can be @mentioned from a channel: the mentionable ones, or
+    /// all of them with Mention Everyone. Never `@everyone` itself, whose id
+    /// is the guild's.
+    pub fn mentionable_roles(&self, channel_id: &str) -> Vec<&Role> {
+        let Some(guild) = self
+            .channels
+            .get(channel_id)
+            .and_then(|c| c.guild_id.as_deref())
+            .and_then(|id| self.guilds.get(id))
+        else {
+            return Vec::new();
+        };
+        let any = self.can_mention_everyone(channel_id);
+        let mut roles: Vec<&Role> = guild
+            .roles
+            .values()
+            .filter(|r| r.id != guild.id && (any || r.mentionable))
+            .collect();
+        roles.sort_by_key(|r| std::cmp::Reverse(r.position));
+        roles
+    }
+
+    /// Whether `@everyone`, `@here` and every role ping from this channel.
+    pub fn can_mention_everyone(&self, channel_id: &str) -> bool {
+        self.channels
+            .get(channel_id)
+            .is_some_and(|c| c.guild_id.is_some())
+            && self
+                .permissions(channel_id)
+                .contains(Permissions::MENTION_EVERYONE)
+    }
+}
+
+/// Collects users once each, leaving out the current user.
+struct People<'a> {
+    me: Option<&'a str>,
+    seen: HashSet<&'a str>,
+    list: Vec<&'a User>,
+}
+
+impl<'a> People<'a> {
+    fn add(&mut self, user: &'a User) {
+        if Some(user.id.as_str()) != self.me && self.seen.insert(user.id.as_str()) {
+            self.list.push(user);
+        }
+    }
 }
 
 /// See [`Store::usable_emoji`] for the rules.
@@ -603,6 +700,76 @@ mod tests {
         let mut store = Store::new();
         store.apply(&Event::Ready(Box::new(ready())));
         store
+    }
+
+    #[test]
+    fn people_to_mention() {
+        let mut store = store();
+        let names = |store: &Store, channel| -> Vec<String> {
+            store
+                .known_people(channel)
+                .iter()
+                .map(|u| u.username.clone())
+                .collect()
+        };
+        assert_eq!(names(&store, "50"), ["friend"], "a DM's recipient");
+        assert_eq!(names(&store, "11"), ["friend"], "someone in voice");
+
+        let mut newer = message("400", "11", "hi");
+        newer.author = serde_json::from_value(json!({"id": "7", "username": "newer"})).unwrap();
+        store.apply(&Event::MessageCreate(Box::new(newer)));
+        let mut mine = message("401", "11", "me");
+        mine.author = serde_json::from_value(json!({"id": ME, "username": "me"})).unwrap();
+        store.apply(&Event::MessageCreate(Box::new(mine)));
+        assert_eq!(
+            names(&store, "11"),
+            ["newer", "friend"],
+            "recent authors first, never yourself"
+        );
+        assert!(store.known_people("nope").is_empty());
+    }
+
+    #[test]
+    fn roles_to_mention() {
+        let mut store = store();
+        assert!(
+            store.mentionable_roles("11").is_empty(),
+            "mod isn't mentionable"
+        );
+        assert!(!store.can_mention_everyone("11"));
+
+        let role = |permissions: &str, mentionable: bool| {
+            serde_json::from_value(json!({
+                "id": "200", "name": "mod", "permissions": permissions,
+                "mentionable": mentionable
+            }))
+            .unwrap()
+        };
+        store.apply(&Event::RoleUpdate(crate::model::RoleChange {
+            guild_id: GUILD.into(),
+            role: role("64", true),
+        }));
+        let names: Vec<&str> = store
+            .mentionable_roles("11")
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect();
+        assert_eq!(names, ["mod"]);
+
+        // Mention Everyone (1 << 17) on our own role allows every role,
+        // but never @everyone itself.
+        store.apply(&Event::RoleUpdate(crate::model::RoleChange {
+            guild_id: GUILD.into(),
+            role: role("131072", false),
+        }));
+        assert!(store.can_mention_everyone("11"));
+        let ids: Vec<&str> = store
+            .mentionable_roles("11")
+            .iter()
+            .map(|r| r.id.as_str())
+            .collect();
+        assert_eq!(ids, ["200"]);
+        assert!(!store.can_mention_everyone("50"), "not in DMs");
     }
 
     #[test]

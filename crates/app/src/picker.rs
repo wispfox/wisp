@@ -30,9 +30,9 @@ const GRID: &str = "emoji-grid";
 /// The search box, focused when the picker opens.
 pub const SEARCH: &str = "emoji-search";
 /// Suggestions while typing `:name`.
-const MAX_SUGGESTIONS: usize = 8;
+pub(crate) const MAX_SUGGESTIONS: usize = 8;
 /// Server names next to suggestions are cut to this many characters.
-const MAX_SERVER_CHARS: usize = 32;
+pub(crate) const MAX_SERVER_CHARS: usize = 32;
 /// Characters after `:` before suggestions show, like Discord.
 const MIN_QUERY: usize = 2;
 const CUSTOM_FETCH: u16 = 48;
@@ -123,14 +123,14 @@ impl Choice {
         }
     }
 
-    fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         match self {
             Self::Unicode { name, .. } => name,
             Self::Custom { name, .. } => name,
         }
     }
 
-    fn image_url(&self) -> Option<String> {
+    pub(crate) fn image_url(&self) -> Option<String> {
         match self {
             Self::Custom { id, .. } => cdn::emoji_url(id, CUSTOM_FETCH),
             Self::Unicode { .. } => None,
@@ -141,7 +141,7 @@ impl Choice {
 /// Where the last word of the draft starts: just after the last whitespace
 /// character, which can be more than one byte (no-break or full-width
 /// spaces, #5).
-fn last_word_start(draft: &str) -> usize {
+pub(crate) fn last_word_start(draft: &str) -> usize {
     draft
         .char_indices()
         .rev()
@@ -437,10 +437,10 @@ pub fn scrolled(picker: &mut Picker, viewport: Viewport) {
     picker.viewport = viewport.bounds().height;
 }
 
-/// Custom emoji images the picker or suggestions need. Only what's on screen
-/// in the picker, not every server emoji.
-pub fn wanted_images(store: &Store, channel_id: &str, picker: &Picker, draft: &str) -> Vec<String> {
-    let mut choices = suggestions(store, channel_id, draft);
+/// Custom emoji images the picker needs. Only what's on screen, not every
+/// server emoji.
+pub fn wanted_images(store: &Store, channel_id: &str, picker: &Picker) -> Vec<String> {
+    let mut choices = Vec::new();
     if picker.open {
         let lines = lines(store, channel_id, picker);
         let tops = tops(&lines);
@@ -453,7 +453,7 @@ pub fn wanted_images(store: &Store, channel_id: &str, picker: &Picker, draft: &s
     choices.iter().filter_map(Choice::image_url).collect()
 }
 
-fn cell<'a>(
+pub(crate) fn cell<'a>(
     choice: &Choice,
     images: &Images,
     tokens: &'a Tokens,
@@ -653,54 +653,11 @@ fn group_emoji(group: Group) -> &'static str {
 }
 
 /// Cuts `text` to at most `max` characters, ending in "..." when cut.
-fn short(text: &str, max: usize) -> String {
+pub(crate) fn short(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         Some((end, _)) => format!("{}...", text[..end].trim_end()),
         None => text.to_owned(),
     }
-}
-
-/// The `:` suggestions above the message box. `selected` is the one Tab or
-/// Enter takes, moved with the arrow keys.
-pub fn suggestions_view<'a>(
-    choices: &[Choice],
-    selected: usize,
-    images: &Images,
-    tokens: &'a Tokens,
-) -> Element<'a, Message> {
-    let c = tokens.colors;
-    let mut list = Column::new().spacing(2);
-    for (i, choice) in choices.iter().enumerate() {
-        let server = match choice {
-            Choice::Custom { server, .. } => short(&clean(server), MAX_SERVER_CHARS),
-            Choice::Unicode { .. } => String::new(),
-        };
-        list = list.push(
-            button(
-                row![
-                    container(cell(choice, images, tokens, 28.0)).center(28),
-                    text(format!(":{}:", clean(choice.name())))
-                        .size(tokens.text.small)
-                        .width(Fill),
-                    text(server)
-                        .size(tokens.text.small - 2.0)
-                        .color(c.text_muted)
-                        .wrapping(iced::widget::text::Wrapping::None),
-                ]
-                .spacing(8)
-                .align_y(Center),
-            )
-            .width(Fill)
-            .padding([4, 12])
-            .style(theme::nav_button(c, 20.0, i == selected))
-            .on_press(Message::Chat(Msg::AcceptSuggestion(choice.clone()))),
-        );
-    }
-    container(list)
-        .padding(8)
-        .width(Fill)
-        .style(theme::elevated(c, c.sidebar, tokens.shape.radius))
-        .into()
 }
 
 #[cfg(test)]

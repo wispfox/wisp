@@ -154,6 +154,23 @@ gives up.
   `:100:` become emoji. If Discord requires a space or punctuation before
   the opening colon, `expand_shortcodes` should too.
 
+## Mentions
+
+- Mentions are sent as markup in the message text: `<@user_id>`,
+  `<@&role_id>`, `<#channel_id>`. `@everyone` and `@here` are sent as plain
+  text; whether they ping depends on the sender's permissions. The client
+  shows names; the API only ever sees the markup.
+- Roles have a `mentionable` flag. Without the Mention Everyone permission
+  (`1 << 17`), only mentionable roles ping, and `@everyone`/`@here` don't.
+  With it, every role does. The `@everyone` role's id is the guild's id.
+- A user client doesn't get a server's member list up front (that needs
+  lazy guild subscriptions, planned for 0.5.0), so autocomplete only offers
+  people seen in messages, DMs and voice states. Mentioning someone else
+  works if you type their id markup, but Wisp doesn't help with that yet.
+- Not verified against the official client: whether it limits `#` to text
+  channels or offers voice channels too. We offer both, since `<#id>` works
+  for either.
+
 ## CDN
 
 - Avatars: `cdn.discordapp.com/avatars/<user id>/<hash>.png?size=<n>`. Hashes

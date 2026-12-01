@@ -113,6 +113,12 @@ login and chat.
   capped at Discord's own limits and its markdown is cached under the
   message id plus a suffix, which also keeps its spoilers apart from the
   message's.
+- `suggest.rs`: the suggestions above the message box: `:emoji`, `@people`
+  and roles, and `#channels`. The message box is plain text, so a picked
+  mention goes in as `@username` or `#channel` and the chat screen keeps a
+  map from that label to its markup (`<@id>`, `<#id>`, `<@&id>`), applied
+  outside code when sending. Only picked labels are replaced, so typing
+  `@someone` by hand stays text.
 - `picker.rs`: the emoji picker and `:` suggestions. All categories form one
   list, like Discord's; since every line has a fixed height, jumping to a
   category and finding the one in view are simple sums, and only the rows

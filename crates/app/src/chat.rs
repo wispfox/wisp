@@ -37,6 +37,7 @@ use crate::icons::{self, Icon};
 use crate::images::Images;
 use crate::picker;
 use crate::rich;
+use crate::suggest;
 use crate::tasks::{self, Session, PAGE_SIZE};
 use crate::theme::{self, Tokens};
 
@@ -50,7 +51,7 @@ const DRAWER_HEADER: f32 = 56.0;
 const DRAWER_ITEM: f32 = 48.0;
 /// Avatar size on screen, and the size fetched (sharper on high-DPI screens).
 const AVATAR: f32 = 40.0;
-const AVATAR_FETCH: u16 = 80;
+pub(crate) const AVATAR_FETCH: u16 = 80;
 /// Fetch sizes for server icons, reaction emoji and emoji-only messages.
 const ICON_FETCH: u16 = 96;
 const EMOJI_SIZE: u16 = 32;
@@ -132,7 +133,7 @@ pub enum Msg {
     PickEmoji(picker::Choice),
     PickerHover(picker::Choice),
     PickerScrolled(Viewport),
-    AcceptSuggestion(picker::Choice),
+    AcceptSuggestion(suggest::Suggestion),
     /// A key the window listens for, see [`key_pressed`].
     Key(KeyPress),
     /// Enter in the emoji picker's search box.
@@ -199,6 +200,9 @@ pub struct Chat {
     picker: picker::Picker,
     /// The `:` suggestion Tab or Enter takes, moved with the arrow keys.
     suggestion: usize,
+    /// Mentions picked from the suggestions, by the label put in the draft,
+    /// to send as their markup.
+    mentions: HashMap<String, String>,
     /// Server rail entry (guild id or "home") and message under the mouse.
     hovered_rail: Option<String>,
     hovered_message: Option<DiscordId>,
@@ -239,6 +243,7 @@ impl Chat {
             // already started the same one.
             picker: picker::Picker::default(),
             suggestion: 0,
+            mentions: HashMap::new(),
             hovered_rail: None,
             hovered_message: None,
             collapsed: HashSet::new(),
@@ -268,13 +273,22 @@ impl Chat {
     /// there is one, and puts the cursor after it.
     fn complete_suggestion(&mut self) -> Option<Task<Message>> {
         let channel = self.channel.as_deref()?;
-        let suggestions = picker::suggestions(&self.store, channel, &self.draft);
+        let suggestions = suggest::suggestions(&self.store, channel, &self.draft);
         let choice = suggestions
             .get(self.suggestion)
-            .or_else(|| suggestions.first())?;
-        self.draft = picker::accept(&self.draft, choice);
+            .or_else(|| suggestions.first())?
+            .clone();
+        Some(self.accept_suggestion(&choice))
+    }
+
+    fn accept_suggestion(&mut self, suggestion: &suggest::Suggestion) -> Task<Message> {
+        let (draft, picked) = suggest::accept(&self.draft, suggestion);
+        self.draft = draft;
+        if let Some((label, markup)) = picked {
+            self.mentions.insert(label, markup);
+        }
         self.suggestion = 0;
-        Some(focus_composer())
+        focus_composer()
     }
 
     fn on_key(&mut self, press: KeyPress) -> Task<Message> {
@@ -293,7 +307,7 @@ impl Chat {
                 KeyPress::Tab | KeyPress::Text(_) => Task::none(),
             };
         }
-        let suggestions = picker::suggestions(&self.store, &channel, &self.draft).len();
+        let suggestions = suggest::suggestions(&self.store, &channel, &self.draft).len();
         match press {
             KeyPress::Tab => self.complete_suggestion().unwrap_or_else(Task::none),
             KeyPress::Arrow(arrow) if suggestions > 0 => {
@@ -399,11 +413,7 @@ impl Chat {
                 self.picker.open = false;
                 focus_composer()
             }
-            Msg::AcceptSuggestion(choice) => {
-                self.draft = picker::accept(&self.draft, &choice);
-                self.suggestion = 0;
-                focus_composer()
-            }
+            Msg::AcceptSuggestion(suggestion) => self.accept_suggestion(&suggestion),
             Msg::Key(press) => self.on_key(press),
             Msg::PickerSubmit => {
                 match self
@@ -604,12 +614,12 @@ impl Chat {
                     }
                 }
             }
-            urls.extend(picker::wanted_images(
+            urls.extend(picker::wanted_images(&self.store, channel, &self.picker));
+            urls.extend(suggest::wanted_images(&suggest::suggestions(
                 &self.store,
                 channel,
-                &self.picker,
                 &self.draft,
-            ));
+            )));
         }
         for guild in self.store.guilds() {
             if let Some(url) = guild
@@ -814,6 +824,7 @@ impl Chat {
     fn open_channel(&mut self, id: DiscordId) -> Task<Message> {
         if self.channel.as_ref() != Some(&id) {
             self.draft.clear();
+            self.mentions.clear();
         }
         self.channel = Some(id.clone());
         self.shown = SHOWN_STEP;
@@ -897,7 +908,10 @@ impl Chat {
         if typed.is_empty() || !self.store.can_send(&channel) {
             return Task::none();
         }
-        let content = emoji::expand_shortcodes(&typed, |name| {
+        // Mentions first: their markup is `<...>`, which shortcode expansion
+        // then leaves alone.
+        let with_mentions = suggest::expand_mentions(&typed, &self.mentions);
+        let content = emoji::expand_shortcodes(&with_mentions, |name| {
             self.store
                 .usable_emoji(name, &channel)
                 .map(GuildEmoji::markup)
@@ -1641,15 +1655,11 @@ impl Chat {
 
         let mut composer = Column::new().spacing(6);
         if can_send {
-            let suggestions = picker::suggestions(&self.store, &channel.id, &self.draft);
+            let suggestions = suggest::suggestions(&self.store, &channel.id, &self.draft);
             if !suggestions.is_empty() {
                 let selected = self.suggestion.min(suggestions.len() - 1);
-                composer = composer.push(picker::suggestions_view(
-                    &suggestions,
-                    selected,
-                    &self.images,
-                    tokens,
-                ));
+                composer =
+                    composer.push(suggest::view(&suggestions, selected, &self.images, tokens));
             }
         }
         composer = composer.push(input);

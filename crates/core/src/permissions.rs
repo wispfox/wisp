@@ -23,6 +23,7 @@ impl Permissions {
     pub const SEND_MESSAGES: Self = Self(1 << 11);
     pub const ATTACH_FILES: Self = Self(1 << 15);
     pub const READ_MESSAGE_HISTORY: Self = Self(1 << 16);
+    pub const MENTION_EVERYONE: Self = Self(1 << 17);
     pub const CONNECT: Self = Self(1 << 20);
     pub const SPEAK: Self = Self(1 << 21);
     pub const SEND_MESSAGES_IN_THREADS: Self = Self(1 << 38);

@@ -227,7 +227,7 @@ return to the login screen.
 
 ### 0.4.0: Rich content
 - [x] Discord markdown (bold, code blocks, spoilers, quotes)
-- [ ] Mentions (users, roles, channels), rendered and autocompleted
+- [x] Mentions (users, roles, channels), rendered and autocompleted. People are limited to those seen so far until the member list lands in 0.5.0
 - [ ] Custom + unicode emoji
 - [ ] Emoji picker (search, recent, server emoji), and `:` autocomplete in the message box
 - [ ] Twemoji (Discord's emoji look, CC-BY 4.0, from jdecked/twemoji) bundled for big emoji, reactions and the picker; credit it in the README and an About screen. Inside text needs a colour font (Mozilla's Twemoji COLR), only if iced's text engine picks it up reliably

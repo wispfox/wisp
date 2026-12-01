@@ -146,6 +146,10 @@ pub struct Role {
     pub position: i32,
     #[serde(default)]
     pub color: u32,
+    /// Whether anyone may @mention it. Members with Mention Everyone can
+    /// mention any role.
+    #[serde(default)]
+    pub mentionable: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
