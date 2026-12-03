@@ -30,7 +30,10 @@ it's loaded (verified on Windows on 2026-11-29, not yet on Linux).
 The GUI uses iced with its wgpu renderer (Vulkan, Metal, DX12 or OpenGL),
 and falls back to the tiny-skia software renderer when no GPU backend works.
 
-- **Windows:** nothing extra to install.
+- **Windows:** nothing extra to install. Wisp uses Vulkan or DX12 there and
+  leaves OpenGL off: with every backend on, AMD's OpenGL driver crashed at
+  startup on a laptop with an AMD and an NVIDIA GPU (#11). Set
+  `WGPU_BACKEND` yourself (`vulkan`, `dx12`, `gl`) to override it.
 - **Linux:** windowing (winit) loads the X11 or Wayland libraries and
   `libxkbcommon` at runtime, so those need to be installed, as they are on
   any desktop. For hardware rendering you need Vulkan or OpenGL drivers. Not

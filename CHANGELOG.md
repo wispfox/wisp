@@ -47,6 +47,7 @@ All notable changes are listed here. The format follows
 
 ### Fixed
 
+- `wisp-app`: on Windows the app could crash right at startup inside AMD's OpenGL driver (seen on a laptop with AMD and NVIDIA GPUs), because the renderer set up OpenGL on the window next to Vulkan or DX12. Wisp now uses only Vulkan and DX12 on Windows unless `WGPU_BACKEND` says otherwise (#11)
 - `wisp-app`: typing a `:` after a multi-byte space (no-break or full-width) crashed the app (#5)
 - `wisp-app`: a failed send put the text back into whatever channel was open, even if it was meant for another one, and with two quick sends it could restore the wrong message. Typing while a voice channel was open filled a hidden draft and sent typing indicators. A late reply for older messages grew the list of the channel open at the time. Failed image downloads were never retried; they're retried after a minute now (#7)
 - `wisp-core`: mentions, custom emoji and timestamps stayed raw markup when followed by more than about 512 bytes of non-ASCII text, and `:shortcodes:` inside existing `<:name:id>` markup could get expanded before long non-ASCII text (#8)

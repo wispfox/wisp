@@ -148,6 +148,9 @@ login and chat.
   gives the sizes that differ, the views branch on the variant where the
   structure differs (server indicator, category headings, header), and
   `Colors` carries the variant so style functions can follow it too.
+- `platform.rs`: setup that differs per OS, one function per OS. So far the
+  graphics backends: Vulkan and DX12 on Windows (#11), iced's default
+  elsewhere.
 - `settings.rs`: what Settings saves, in `settings.toml` next to
   `theme.toml`. So far the interface style, which picks the built-in theme;
   the app reloads the theme when it changes, no restart needed.

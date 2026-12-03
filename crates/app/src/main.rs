@@ -5,6 +5,7 @@ mod icons;
 mod images;
 mod login;
 mod picker;
+mod platform;
 mod rich;
 mod selectable;
 mod settings;
@@ -13,6 +14,7 @@ mod tasks;
 mod theme;
 
 fn main() -> iced::Result {
+    platform::prepare_graphics();
     let _ = rustls::crypto::ring::default_provider().install_default();
     tracing_subscriber::fmt()
         .with_env_filter(
