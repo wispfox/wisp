@@ -233,10 +233,10 @@ return to the login screen.
 - [ ] Twemoji (Discord's emoji look, CC-BY 4.0, from jdecked/twemoji) bundled for big emoji, reactions and the picker; credit it in the README and an About screen. Inside text needs a colour font (Mozilla's Twemoji COLR), only if iced's text engine picks it up reliably
 - [x] Image attachments + async image loading/cache
 - [x] Embeds (link previews and bot embeds)
-- [ ] Upload files
+- [x] Upload files: the attach button, drag and drop, previews, Nitro size limits
 
 ### 0.5.0: Polish
-- [ ] Show Discord's captcha when login asks for one, for the user to solve. Decided: a one-off local page opened in the user's browser instead of an embedded web view (no WebKitGTK dependency on Linux). Built, not yet confirmed against a real captcha.
+- [x] Show Discord's captcha when login asks for one, for the user to solve. Decided: a one-off local page opened in the user's browser instead of an embedded web view (no WebKitGTK dependency on Linux). Confirmed against a real captcha on 2026-12-03.
 - [ ] Unread indicators + mentions badge (read states)
 - [ ] Notifications (Windows toast + freedesktop on Linux)
 - [ ] Packaging: Windows installer/portable exe, Linux AppImage (+ Flatpak/AUR later)
@@ -244,6 +244,7 @@ return to the login screen.
 - [ ] Replies, threads
 - [ ] Settings, keyboard navigation
   - Setting: emoji style, "Discord-style (Twemoji)" or "System"
+  - Done early (0.4.0): the settings page itself, and the interface style, "Discord" or "Material"
 
 ### 0.6.0: Themes + plugins
 - [ ] Theme loader with hot reload, theme picker in settings
@@ -294,7 +295,6 @@ client's traffic and existing projects.
 - How closely to mimic the official client's identify properties and headers
 - Why does pasting a token force a global logout? Does a QR-issued token avoid it?
 - Answered: the remote-auth ticket exchange does ask for a captcha after several logins in a row (see docs/protocol-notes.md). Showing it is planned for 0.5.0.
-- Does Discord's hCaptcha site key work on our `127.0.0.1` captcha page? hCaptcha generally refuses `localhost` for real site keys, so captcha login may need a different design. Needs one test with a real captcha before 0.4.0
 - Does the official client expand `:shortcodes:` in the middle of a word (`x:x:y`)? We do; see docs/protocol-notes.md
 - Should images be refused above a pixel limit before decoding? Only matters if Discord's proxy ever returns an unresized huge image
 - How much of the undocumented user-only API we actually need for MVP

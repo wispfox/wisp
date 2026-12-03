@@ -12,6 +12,7 @@ use wisp_core::auth::{remote, storage};
 use wisp_core::gateway;
 use wisp_core::http::{Http, MessagesAnchor};
 use wisp_core::model::{Id, User};
+use wisp_core::upload::Upload;
 use wisp_core::{Error, Token};
 
 use crate::app::Message;
@@ -156,13 +157,21 @@ pub fn load_messages(http: Http, channel_id: Id, before: Option<Id>) -> Task<Mes
     )
 }
 
-/// Sends `content`. `typed` is what the user typed (before `:shortcodes:`
-/// were expanded), handed back so a failed send can be put back.
-pub fn send_message(http: Http, channel_id: Id, content: String, typed: String) -> Task<Message> {
+/// Sends `content` with `files` attached. `typed` is what the user typed
+/// (before mentions and `:shortcodes:` were expanded), handed back with the
+/// files so a failed send can be put back.
+pub fn send_message(
+    http: Http,
+    channel_id: Id,
+    content: String,
+    typed: String,
+    files: Vec<Upload>,
+) -> Task<Message> {
     let channel = channel_id.clone();
+    let sent = files.clone();
     Task::perform(
         async move {
-            http.send_message(&channel_id, &content)
+            http.send_message_with_files(&channel_id, &content, &sent)
                 .await
                 .map(|_| ())
                 .map_err(|e| e.to_string())
@@ -171,9 +180,27 @@ pub fn send_message(http: Http, channel_id: Id, content: String, typed: String) 
             Message::Chat(chat::Msg::Sent {
                 channel: channel.clone(),
                 typed: typed.clone(),
+                files: files.clone(),
                 result,
             })
         },
+    )
+}
+
+/// Opens the system's file dialog to pick files to attach.
+pub fn pick_files() -> Task<Message> {
+    Task::perform(
+        async {
+            rfd::AsyncFileDialog::new()
+                .set_title("Attach files")
+                .pick_files()
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|file| file.path().to_owned())
+                .collect::<Vec<_>>()
+        },
+        |paths| Message::Chat(chat::Msg::FilesChosen(paths)),
     )
 }
 

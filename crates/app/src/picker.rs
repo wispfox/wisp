@@ -1,5 +1,8 @@
 //! The emoji picker and `:` autocomplete in the message box.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use iced::widget::operation::{self, AbsoluteOffset, RelativeOffset};
 use iced::widget::scrollable::Viewport;
 use iced::widget::Id;
@@ -74,6 +77,8 @@ pub struct Picker {
     /// The emoji picked with the arrow keys, as (row, column) counting only
     /// rows of emoji. `None` until an arrow key is pressed.
     pub cursor: Option<(usize, usize)>,
+    /// The last built list, see [`lines`].
+    lines: RefCell<Option<(LinesKey, Rc<Vec<Line>>)>>,
 }
 
 impl Default for Picker {
@@ -85,6 +90,7 @@ impl Default for Picker {
             viewport: 0.0,
             hovered: None,
             cursor: None,
+            lines: RefCell::new(None),
         }
     }
 }
@@ -246,7 +252,33 @@ fn tab_choices(store: &Store, channel_id: &str, tab: Tab) -> Vec<Choice> {
 
 /// The whole list: every category one after another, like Discord, or the
 /// search results when searching.
-fn lines(store: &Store, channel_id: &str, picker: &Picker) -> Vec<Line> {
+/// What a built list depends on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LinesKey {
+    channel: String,
+    search: String,
+    custom: usize,
+}
+
+/// The list for the picker's current channel and search, built once and
+/// reused: it's ~1,900 emoji, and hovering or scrolling asks for it again.
+fn lines(store: &Store, channel_id: &str, picker: &Picker) -> Rc<Vec<Line>> {
+    let key = LinesKey {
+        channel: channel_id.to_owned(),
+        search: picker.search.trim().to_owned(),
+        custom: store.usable_emojis(channel_id).len(),
+    };
+    if let Some((cached, lines)) = &*picker.lines.borrow() {
+        if *cached == key {
+            return Rc::clone(lines);
+        }
+    }
+    let lines = Rc::new(build_lines(store, channel_id, picker));
+    *picker.lines.borrow_mut() = Some((key, Rc::clone(&lines)));
+    lines
+}
+
+fn build_lines(store: &Store, channel_id: &str, picker: &Picker) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut push = |label: String, tab: Option<Tab>, choices: Vec<Choice>| {
         lines.push(Line::Heading { label, tab });

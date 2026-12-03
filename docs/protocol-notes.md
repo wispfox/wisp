@@ -106,14 +106,10 @@ What we implement, based on how Discord's API is commonly known to behave:
   `hcaptcha.setData` when present.
 - The request is retried with headers `X-Captcha-Key` (the solved token),
   `X-Captcha-Rqtoken` and `X-Captcha-Session-Id`. **Unverified.**
-- **Unknown:** whether Discord's hCaptcha site key is locked to discord.com.
-  Our page runs on `http://127.0.0.1:<port>`. If the key is locked, the
-  widget shows a domain error and the login can't finish. We don't make the
-  page pretend to be discord.com to get around that.
-  A review on 2026-11-30 pointed out that hCaptcha generally doesn't accept
-  `localhost` or `127.0.0.1` for real site keys, so this is likely to fail.
-  It needs one test against a real captcha before a release; if it fails,
-  the page design has to change (the hostname can't be fixed from here).
+- Verified on 2026-12-03: Discord's hCaptcha site key works on our
+  `http://127.0.0.1:<port>` page, and the QR login finishes after solving it.
+  (A review had worried that hCaptcha refuses `localhost` for real site
+  keys; it doesn't for this one.)
 
 `auth::captcha::Page` serves the captcha on 127.0.0.1 under a random secret
 path, only accepts an answer posted with its own `Origin`, has a strict
@@ -170,6 +166,23 @@ gives up.
 - Not verified against the official client: whether it limits `#` to text
   channels or offers voice channels too. We offer both, since `<#id>` works
   for either.
+
+## Uploads
+
+- Files go with the message itself: `POST /channels/{id}/messages` as
+  `multipart/form-data`, with a `payload_json` part (the usual message JSON
+  plus `"attachments": [{"id": 0, "filename": "cat.png"}, ...]`) and one
+  `files[n]` part per file, where `n` matches the attachment's `id`.
+- At most 10 files per message. Size limits per file, as of 2026: 10 MB
+  without Nitro, 50 MB with Nitro Basic (and Classic), 500 MB with Nitro;
+  server boosts can raise them. We check the user's own limit before
+  uploading so a big file doesn't upload just to be refused; Discord
+  answers anything over the real limit with 413 or error 40005.
+- The part's `Content-Type` is set from the file extension. Discord seems to
+  use it to decide whether to show an image, video or audio player.
+- Not verified yet (2026-12-03): the exact limits for Nitro Classic, and how
+  a rate-limited upload behaves (we rebuild the request and send the files
+  again).
 
 ## CDN
 

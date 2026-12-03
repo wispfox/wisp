@@ -153,9 +153,14 @@ fn channels(store: &Store, channel_id: &str, query: &str) -> Vec<Suggestion> {
     };
     let query = query.to_lowercase();
     let all = store.guild_channels(&guild);
+    let categories: HashMap<&str, String> = all
+        .iter()
+        .filter(|c| c.kind == ChannelKind::Category)
+        .map(|c| (c.id.as_str(), clean(&c.label()).into_owned()))
+        .collect();
     let category = |id: Option<&str>| {
-        id.and_then(|id| all.iter().find(|c| c.id == id))
-            .map(|c| clean(&c.label()).into_owned())
+        id.and_then(|id| categories.get(id))
+            .cloned()
             .unwrap_or_default()
     };
     let mut found: Vec<(u8, Mention)> = all

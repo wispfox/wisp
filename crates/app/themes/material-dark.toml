@@ -54,3 +54,7 @@ sidebar_width = 280.0
 size = 16.0
 small = 14.0
 header = 22.0
+
+[layout]
+# "material" or "discord": where things sit and their shapes.
+variant = "material"

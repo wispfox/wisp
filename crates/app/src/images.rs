@@ -31,6 +31,8 @@ pub struct Images {
     order: VecDeque<String>,
     bytes: usize,
     queue: VecDeque<String>,
+    /// What's in `queue`, so checking for a URL doesn't scan it.
+    queued: HashSet<String>,
     in_flight: HashSet<String>,
     /// URLs that failed, and when, so they aren't retried in a loop.
     failed: HashMap<String, Instant>,
@@ -44,6 +46,7 @@ impl Images {
             order: VecDeque::new(),
             bytes: 0,
             queue: VecDeque::new(),
+            queued: HashSet::new(),
             in_flight: HashSet::new(),
             failed: HashMap::new(),
         }
@@ -62,10 +65,11 @@ impl Images {
                 .get(&url)
                 .is_some_and(|at| at.elapsed() < RETRY_AFTER)
             || self.queue.len() >= MAX_QUEUED
-            || self.queue.contains(&url)
+            || self.queued.contains(&url)
         {
             return;
         }
+        self.queued.insert(url.clone());
         self.queue.push_back(url);
     }
 
@@ -76,6 +80,7 @@ impl Images {
             let Some(url) = self.queue.pop_front() else {
                 break;
             };
+            self.queued.remove(&url);
             self.in_flight.insert(url.clone());
             let cdn = self.cdn.clone();
             tasks.push(Task::perform(

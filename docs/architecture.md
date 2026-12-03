@@ -20,7 +20,12 @@ Planned: `wisp-voice`, `wisp-media` and `wisp-plugin` (see
   where the token is sent to Discord.
 - `http`: `Http`, a REST client. Clones share one rate limiter. A 401 becomes
   `Error::InvalidToken`. `messages()` pages through history with
-  `MessagesAnchor::{Latest, Before, After, Around}`.
+  `MessagesAnchor::{Latest, Before, After, Around}`. `send_message_with_files`
+  sends attachments as multipart form data, streamed from disk; the request
+  is rebuilt (files reopened) for each attempt, since a streamed body can't
+  be retried.
+- `upload`: `Upload` (a file on disk to attach) and Discord's limits: 10
+  files per message, and the per-file size for the user's Nitro tier.
 - `ratelimit` (private): per-route buckets learned from Discord's
   `X-RateLimit-*` headers, plus the global limit. Requests wait when their
   bucket is empty instead of hitting a 429. On a 429 we record the limit and
@@ -29,8 +34,8 @@ Planned: `wisp-voice`, `wisp-media` and `wisp-plugin` (see
   and turning `:shortcodes:` into emoji before sending.
 - `cdn`: URLs for avatars, server icons, custom emoji and attachment previews,
   and `Cdn`, which downloads them. It only fetches `https` URLs on
-  `cdn.discordapp.com` and `media.discordapp.net`, doesn't follow redirects,
-  never sends the token, and stops at 8 MB.
+  `cdn.discordapp.com`, `media.discordapp.net` and `images-ext-N.discordapp.net`,
+  doesn't follow redirects, never sends the token, and stops at 8 MB.
 - `inflate` (private): decompresses the gateway's `zlib-stream` transport
   compression, with a 256 MB limit per payload.
 - `gateway`: `gateway::spawn(token)` starts a background task and returns a
@@ -93,8 +98,9 @@ login and chat.
 - `tasks.rs`: everything async. Core's errors aren't `Clone`, so results are
   turned into strings before they become UI messages.
 - `images.rs`: the image cache (64 MB, oldest dropped first) and a download
-  queue with at most 6 requests at a time. After every update the chat
-  screen queues the images it shows, newest messages first. Attachment
+  queue with at most 6 requests at a time. After each update (except mouse
+  hovers, the typing timer and finished downloads, which can't change what's
+  shown) the chat screen queues the images it shows, newest messages first. Attachment
   previews reserve their size before loading, so the list doesn't jump.
   Custom emoji inside text stay `:name:` because iced's rich text can't hold
   images; emoji-only messages and reactions show the images.
@@ -136,9 +142,15 @@ login and chat.
   target before opening it, and only `http`/`https` URLs are handed to the OS.
   Parsed markdown is cached per message id (and content) so typing doesn't
   reparse every visible message.
-- `theme.rs`: theme tokens (see [themes.md](themes.md)) and the Material-style
-  widget styles (state layers, tonal and filled buttons, chips, elevation)
-  built from them. Widgets never use colours directly.
+- `theme.rs`: theme tokens (see [themes.md](themes.md)) and the widget styles
+  built from them. Widgets never use colours directly. A theme's
+  `layout.variant` (Material or Discord) picks the layout: `Tokens::metrics`
+  gives the sizes that differ, the views branch on the variant where the
+  structure differs (server indicator, category headings, header), and
+  `Colors` carries the variant so style functions can follow it too.
+- `settings.rs`: what Settings saves, in `settings.toml` next to
+  `theme.toml`. So far the interface style, which picks the built-in theme;
+  the app reloads the theme when it changes, no restart needed.
 
 The gateway runs inside an iced task as a stream of messages. Its abort
 handle lives in the chat screen, so leaving the screen (logging out) closes

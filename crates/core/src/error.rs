@@ -31,6 +31,9 @@ pub enum Error {
 
     #[error("media: {0}")]
     Media(String),
+
+    #[error("upload: {0}")]
+    Upload(String),
 }
 
 impl From<tungstenite::Error> for Error {

@@ -20,6 +20,8 @@ pub const MESSAGE_LIMIT: usize = 5000;
 
 /// Voice states in DM and group calls have no guild.
 const NO_GUILD: &str = "";
+/// Most messages [`Store::known_people`] looks at per call.
+const PEOPLE_SCAN: usize = 2000;
 
 #[derive(Debug, Clone)]
 pub struct GuildEntry {
@@ -41,6 +43,9 @@ pub struct Store {
     guild_order: Vec<Id>,
     guilds: HashMap<Id, GuildEntry>,
     channels: HashMap<Id, Channel>,
+    /// Channel ids per guild, so a guild's channel list doesn't scan every
+    /// channel of every guild.
+    by_guild: HashMap<Id, HashSet<Id>>,
     dms: Vec<Id>,
     users: HashMap<Id, User>,
     /// Oldest first.
@@ -76,7 +81,7 @@ impl Store {
                 self.insert_channel(channel.as_ref().clone());
             }
             Event::ChannelDelete(channel) => {
-                self.channels.remove(&channel.id);
+                self.remove_channel(&channel.id);
                 self.dms.retain(|id| *id != channel.id);
                 self.messages.remove(&channel.id);
             }
@@ -208,12 +213,7 @@ impl Store {
     fn remove_guild(&mut self, guild_id: &str) {
         self.guilds.remove(guild_id);
         self.guild_order.retain(|id| id != guild_id);
-        let removed: Vec<Id> = self
-            .channels
-            .values()
-            .filter(|c| c.guild_id.as_deref() == Some(guild_id))
-            .map(|c| c.id.clone())
-            .collect();
+        let removed = self.by_guild.remove(guild_id).unwrap_or_default();
         for id in removed {
             self.channels.remove(&id);
             self.messages.remove(&id);
@@ -228,7 +228,29 @@ impl Store {
         if channel.guild_id.is_none() && !self.dms.contains(&channel.id) {
             self.dms.push(channel.id.clone());
         }
+        // An update can move nothing between guilds, but drop any stale entry
+        // anyway so the index always matches `channels`.
+        self.unindex(&channel.id);
+        if let Some(guild) = &channel.guild_id {
+            self.by_guild
+                .entry(guild.clone())
+                .or_default()
+                .insert(channel.id.clone());
+        }
         self.channels.insert(channel.id.clone(), channel);
+    }
+
+    fn remove_channel(&mut self, id: &str) {
+        self.unindex(id);
+        self.channels.remove(id);
+    }
+
+    fn unindex(&mut self, id: &str) {
+        if let Some(guild) = self.channels.get(id).and_then(|c| c.guild_id.as_deref()) {
+            if let Some(ids) = self.by_guild.get_mut(guild) {
+                ids.remove(id);
+            }
+        }
     }
 
     fn insert_live_message(&mut self, message: Message) {
@@ -316,44 +338,37 @@ impl Store {
     /// first, then each category followed by its channels. Text channels come
     /// before voice channels within each group.
     pub fn guild_channels(&self, guild_id: &str) -> Vec<&Channel> {
-        let in_guild: Vec<&Channel> = self
-            .channels
-            .values()
-            .filter(|c| c.guild_id.as_deref() == Some(guild_id))
-            .filter(|c| c.kind != ChannelKind::Thread)
-            .collect();
-        let mut categories: Vec<&Channel> = in_guild
-            .iter()
-            .copied()
-            .filter(|c| c.kind == ChannelKind::Category)
-            .collect();
+        let in_guild = self
+            .by_guild
+            .get(guild_id)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.channels.get(id))
+            .filter(|c| c.kind != ChannelKind::Thread);
+        let mut categories: Vec<&Channel> = Vec::new();
+        let mut children: HashMap<Option<&str>, Vec<&Channel>> = HashMap::new();
+        let mut others = Vec::new();
+        for channel in in_guild {
+            if channel.kind == ChannelKind::Category {
+                categories.push(channel);
+            } else {
+                others.push(channel);
+            }
+        }
         categories.sort_by_key(|c| (c.position, snowflake(&c.id)));
-
-        let children_of = |parent: Option<&str>| {
-            let mut group: Vec<&Channel> = in_guild
-                .iter()
-                .copied()
-                .filter(|c| c.kind != ChannelKind::Category)
-                .filter(|c| match parent {
-                    Some(parent) => c.parent_id.as_deref() == Some(parent),
-                    // Channels whose category we don't know go at the top too.
-                    None => c
-                        .parent_id
-                        .as_deref()
-                        .is_none_or(|p| !categories.iter().any(|cat| cat.id == p)),
-                })
-                .collect();
-            group.sort_by_key(|c| {
-                let voice = matches!(c.kind, ChannelKind::GuildVoice | ChannelKind::Stage);
-                (voice, c.position, snowflake(&c.id))
-            });
-            group
-        };
-
-        let mut ordered = children_of(None);
+        let known: HashSet<&str> = categories.iter().map(|c| c.id.as_str()).collect();
+        for channel in others {
+            // Channels whose category we don't know go at the top too.
+            let parent = channel.parent_id.as_deref().filter(|p| known.contains(p));
+            children.entry(parent).or_default().push(channel);
+        }
+        let mut ordered = sorted_group(children.remove(&None).unwrap_or_default());
         for category in &categories {
             ordered.push(category);
-            ordered.extend(children_of(Some(&category.id)));
+            let group = children
+                .remove(&Some(category.id.as_str()))
+                .unwrap_or_default();
+            ordered.extend(sorted_group(group));
         }
         ordered
     }
@@ -536,8 +551,15 @@ impl Store {
             .channels
             .values()
             .filter(|c| c.guild_id.as_deref() == Some(guild) && c.id != channel.id);
-        for c in std::iter::once(channel).chain(in_guild) {
+        // Recent authors are enough to find who's active, and walking every
+        // cached message of a big server on each keystroke isn't.
+        let mut budget = PEOPLE_SCAN;
+        'channels: for c in std::iter::once(channel).chain(in_guild) {
             for message in self.messages.get(&c.id).into_iter().flatten().rev() {
+                if budget == 0 {
+                    break 'channels;
+                }
+                budget -= 1;
                 people.add(&message.author);
             }
         }
@@ -585,6 +607,16 @@ impl Store {
                 .permissions(channel_id)
                 .contains(Permissions::MENTION_EVERYONE)
     }
+}
+
+/// Channels under one category in sidebar order: text before voice, then by
+/// position, then by age.
+fn sorted_group(mut group: Vec<&Channel>) -> Vec<&Channel> {
+    group.sort_by_key(|c| {
+        let voice = matches!(c.kind, ChannelKind::GuildVoice | ChannelKind::Stage);
+        (voice, c.position, snowflake(&c.id))
+    });
+    group
 }
 
 /// Collects users once each, leaving out the current user.
@@ -780,6 +812,31 @@ mod tests {
         assert_eq!(store.user("5").unwrap().username, "friend");
         let dms: Vec<&str> = store.dms().iter().map(|c| c.id.as_str()).collect();
         assert_eq!(dms, ["51", "50"], "most recent DM first");
+    }
+
+    #[test]
+    fn the_channel_index_follows_deletes() {
+        let mut store = store();
+        let ids = |store: &Store| -> Vec<String> {
+            store
+                .guild_channels(GUILD)
+                .iter()
+                .map(|c| c.id.clone())
+                .collect()
+        };
+        assert!(ids(&store).contains(&"11".to_owned()));
+
+        let general = store.channel("11").unwrap().clone();
+        store.apply(&Event::ChannelDelete(Box::new(general)));
+        assert!(!ids(&store).contains(&"11".to_owned()));
+        assert!(store.channel("11").is_none());
+
+        store.apply(&Event::GuildDelete(crate::model::GuildDelete {
+            id: GUILD.into(),
+            unavailable: false,
+        }));
+        assert!(ids(&store).is_empty());
+        assert!(store.channel("15").is_none());
     }
 
     #[test]

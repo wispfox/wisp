@@ -35,6 +35,18 @@ and falls back to the tiny-skia software renderer when no GPU backend works.
   `libxkbcommon` at runtime, so those need to be installed, as they are on
   any desktop. For hardware rendering you need Vulkan or OpenGL drivers. Not
   tested on Linux yet.
-- **Font:** iced bundles Fira Sans as the default UI font, so text looks the
-  same on both platforms. Characters it doesn't cover (most emoji, some
-  scripts) come from system fonts through cosmic-text.
+- **Font:** Roboto is bundled and used for the whole interface, so text
+  looks the same on both platforms. Characters it doesn't cover (most emoji,
+  some scripts) come from system fonts through cosmic-text.
+
+## Attaching files (0.4.0)
+
+- **File dialog:** `rfd` opens the system's own dialog. On Windows that's
+  the usual Explorer one. On Linux it goes through the XDG desktop portal
+  (`org.freedesktop.portal.FileChooser`), so it works the same on X11 and
+  Wayland without GTK, but it needs `xdg-desktop-portal` and a backend for
+  your desktop (`-gtk`, `-kde`, `-gnome`, `-wlr`...). Every common desktop
+  installs one.
+- **Drag and drop:** dropping files on the window attaches them on Windows
+  and X11. winit doesn't support drag and drop on Wayland yet, so use the
+  attach button there.

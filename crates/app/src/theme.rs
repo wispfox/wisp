@@ -26,8 +26,6 @@ pub const BOLD: Font = Font {
 };
 
 const DEFAULT_THEME: &str = include_str!("../themes/material-dark.toml");
-/// Shipped as an alternative and checked by the tests, not used by default.
-#[cfg(test)]
 const DISCORD_THEME: &str = include_str!("../themes/discord-dark.toml");
 
 #[derive(Debug, Clone, Deserialize)]
@@ -37,6 +35,81 @@ pub struct Tokens {
     pub colors: Colors,
     pub shape: Shape,
     pub text: TextSizes,
+    /// Optional, added after format 1: older themes get Material's layout.
+    #[serde(default)]
+    pub layout: Layout,
+}
+
+/// Which overall look the views follow: where things sit and their shapes.
+/// Colours and sizes still come from the tokens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Variant {
+    /// Material Design 3: a navigation rail and drawer, pills, chips.
+    #[default]
+    Material,
+    /// As close to Discord's own client as we can get.
+    Discord,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+pub struct Layout {
+    #[serde(default)]
+    pub variant: Variant,
+}
+
+/// Fixed sizes that differ between the two looks.
+#[derive(Debug, Clone, Copy)]
+pub struct Metrics {
+    /// The bar above the messages.
+    pub header_height: f32,
+    /// The server or "Direct messages" title above the channel list.
+    pub drawer_header: f32,
+    /// A channel or DM row.
+    pub drawer_item: f32,
+    pub drawer_item_radius: f32,
+    /// A category heading in the channel list.
+    pub category_height: f32,
+    /// Your name and buttons under the channel list.
+    pub user_panel: f32,
+    /// The message box.
+    pub composer_height: f32,
+    pub composer_radius: f32,
+}
+
+impl Variant {
+    pub fn metrics(self) -> Metrics {
+        match self {
+            Self::Material => Metrics {
+                header_height: 64.0,
+                drawer_header: 56.0,
+                drawer_item: 48.0,
+                drawer_item_radius: 24.0,
+                category_height: 40.0,
+                user_panel: 64.0,
+                composer_height: 56.0,
+                composer_radius: 28.0,
+            },
+            Self::Discord => Metrics {
+                header_height: 48.0,
+                drawer_header: 48.0,
+                drawer_item: 34.0,
+                drawer_item_radius: 4.0,
+                category_height: 28.0,
+                user_panel: 52.0,
+                composer_height: 44.0,
+                composer_radius: 8.0,
+            },
+        }
+    }
+
+    /// The built-in theme for this look.
+    fn builtin_theme(self) -> &'static str {
+        match self {
+            Self::Material => DEFAULT_THEME,
+            Self::Discord => DISCORD_THEME,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -92,6 +165,10 @@ pub struct Colors {
     /// Behind the message under the mouse.
     #[serde(deserialize_with = "hex", default = "defaults::message_hover")]
     pub message_hover: Color,
+    /// Not a colour: the layout variant, copied here after loading so the
+    /// style functions (which only get `Colors`) can follow it.
+    #[serde(skip)]
+    pub variant: Variant,
 }
 
 mod defaults {
@@ -155,37 +232,45 @@ fn parse_hex(raw: &str) -> Option<Color> {
 }
 
 impl Tokens {
-    pub fn builtin() -> Self {
-        toml::from_str(DEFAULT_THEME).expect("the built-in theme is valid")
+    /// The built-in theme for a look.
+    pub fn builtin(variant: Variant) -> Self {
+        Self::parse(variant.builtin_theme()).expect("the built-in themes are valid")
     }
 
-    /// Loads `theme.toml` from the config folder if there is one. Returns the
-    /// built-in theme plus a warning when the file can't be used.
-    pub fn load() -> (Self, Option<String>) {
+    /// Loads `theme.toml` from the config folder if there is one, otherwise
+    /// the built-in theme for `variant`. Returns a warning when the file
+    /// can't be used.
+    pub fn load(variant: Variant) -> (Self, Option<String>) {
         let Some(path) = user_theme_path() else {
-            return (Self::builtin(), None);
+            return (Self::builtin(variant), None);
         };
         let raw = match std::fs::read_to_string(&path) {
             Ok(raw) => raw,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                return (Self::builtin(), None)
+                return (Self::builtin(variant), None)
             }
             Err(err) => {
                 let warning = format!("couldn't read {}: {err}", path.display());
-                return (Self::builtin(), Some(warning));
+                return (Self::builtin(variant), Some(warning));
             }
         };
         match Self::parse(&raw) {
             Ok(tokens) => (tokens, None),
             Err(err) => (
-                Self::builtin(),
+                Self::builtin(variant),
                 Some(format!("{} isn't a valid theme: {err}", path.display())),
             ),
         }
     }
 
+    /// Sizes for this theme's layout variant.
+    pub fn metrics(&self) -> Metrics {
+        self.layout.variant.metrics()
+    }
+
     fn parse(raw: &str) -> Result<Self, String> {
-        let tokens: Self = toml::from_str(raw).map_err(|e| e.to_string())?;
+        let mut tokens: Self = toml::from_str(raw).map_err(|e| e.to_string())?;
+        tokens.colors.variant = tokens.layout.variant;
         if tokens.format != FORMAT {
             return Err(format!(
                 "format {} isn't supported, this version reads format {FORMAT}",
@@ -388,19 +473,56 @@ pub fn server_button(
     selected: bool,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
+        let active =
+            selected || matches!(status, button::Status::Hovered | button::Status::Pressed);
+        if colors.variant == Variant::Discord {
+            // Discord fills the open or hovered server with its accent and
+            // morphs it into a 16 px rounded square.
+            let (background, content) = if active {
+                (colors.accent, colors.accent_text)
+            } else {
+                (colors.chat, colors.text)
+            };
+            return button::Style {
+                background: Some(Background::Color(background)),
+                text_color: content,
+                border: Border::default().rounded(if active { 16.0 } else { size / 2.0 }),
+                ..button::Style::default()
+            };
+        }
         let (base, content) = if selected {
             (colors.selected, colors.text_strong)
         } else {
             (colors.user_panel, colors.text)
         };
-        let active =
-            selected || matches!(status, button::Status::Hovered | button::Status::Pressed);
         button::Style {
             background: state_layer(Some(base), content, status).map(Background::Color),
             text_color: content,
             border: Border::default().rounded(if active { radius + 4.0 } else { size / 2.0 }),
             ..button::Style::default()
         }
+    }
+}
+
+/// Discord's server indicator: a bar on the left edge, rounded on the right.
+pub fn edge_pill(color: Color) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(color)),
+        border: Border::default().rounded(iced::border::Radius {
+            top_left: 0.0,
+            top_right: 4.0,
+            bottom_right: 4.0,
+            bottom_left: 0.0,
+        }),
+        ..container::Style::default()
+    }
+}
+
+/// Material's fully round corners, or Discord's small ones.
+fn corners(colors: Colors, discord: f32) -> f32 {
+    match colors.variant {
+        Variant::Material => PILL,
+        Variant::Discord => discord,
     }
 }
 
@@ -430,7 +552,7 @@ pub fn primary_button(
         button::Style {
             background: Some(Background::Color(background)),
             text_color,
-            border: Border::default().rounded(PILL),
+            border: Border::default().rounded(corners(colors, 3.0)),
             ..button::Style::default()
         }
     }
@@ -442,7 +564,7 @@ pub fn tonal_button(colors: Colors) -> impl Fn(&Theme, button::Status) -> button
         background: state_layer(Some(colors.selected), colors.text_strong, status)
             .map(Background::Color),
         text_color: colors.text_strong,
-        border: Border::default().rounded(PILL),
+        border: Border::default().rounded(corners(colors, 3.0)),
         ..button::Style::default()
     }
 }
@@ -452,7 +574,20 @@ pub fn link_button(colors: Colors) -> impl Fn(&Theme, button::Status) -> button:
     move |_, status| button::Style {
         background: state_layer(None, colors.accent, status).map(Background::Color),
         text_color: colors.accent,
-        border: Border::default().rounded(PILL),
+        border: Border::default().rounded(corners(colors, 3.0)),
+        ..button::Style::default()
+    }
+}
+
+/// A button that's only text, muted until hovered, like Discord's category
+/// headings.
+pub fn quiet_button(colors: Colors) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| button::Style {
+        background: None,
+        text_color: match status {
+            button::Status::Hovered | button::Status::Pressed => colors.text_strong,
+            _ => colors.text_muted,
+        },
         ..button::Style::default()
     }
 }
@@ -470,7 +605,37 @@ pub fn icon_button(colors: Colors, on: bool) -> impl Fn(&Theme, button::Status) 
         button::Style {
             background: state_layer(base, content, status).map(Background::Color),
             text_color: content,
-            border: Border::default().rounded(PILL),
+            border: Border::default().rounded(corners(colors, 4.0)),
+            ..button::Style::default()
+        }
+    }
+}
+
+/// A choice card in Settings: a panel that lights up on hover, with an
+/// accent border when it's the picked one.
+pub fn option_card(
+    colors: Colors,
+    selected: bool,
+    radius: f32,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: Some(Background::Color(if hovered {
+                colors.hover
+            } else {
+                colors.user_panel
+            })),
+            text_color: colors.text,
+            border: Border {
+                color: if selected {
+                    colors.accent
+                } else {
+                    Color::TRANSPARENT
+                },
+                width: 2.0,
+                radius: radius.into(),
+            },
             ..button::Style::default()
         }
     }
@@ -479,7 +644,42 @@ pub fn icon_button(colors: Colors, on: bool) -> impl Fn(&Theme, button::Status) 
 /// Material's filter chip, for reactions: outlined, or filled with the
 /// secondary container when selected.
 pub fn chip(colors: Colors, selected: bool) -> impl Fn(&Theme) -> container::Style {
-    move |_| container::Style {
+    move |_| {
+        if colors.variant == Variant::Discord {
+            // Discord's reaction: a dark pill, tinted with an accent border
+            // when it's yours.
+            return container::Style {
+                background: Some(Background::Color(if selected {
+                    Color {
+                        a: 0.15,
+                        ..colors.accent
+                    }
+                } else {
+                    colors.sidebar
+                })),
+                text_color: Some(if selected {
+                    colors.text_strong
+                } else {
+                    colors.text_muted
+                }),
+                border: Border {
+                    color: if selected {
+                        colors.accent
+                    } else {
+                        Color::TRANSPARENT
+                    },
+                    width: 1.0,
+                    radius: 8.0.into(),
+                },
+                ..container::Style::default()
+            };
+        }
+        material_chip(colors, selected)
+    }
+}
+
+fn material_chip(colors: Colors, selected: bool) -> container::Style {
+    container::Style {
         background: selected.then_some(Background::Color(colors.selected)),
         text_color: Some(if selected {
             colors.text_strong
@@ -499,13 +699,25 @@ pub fn chip(colors: Colors, selected: bool) -> impl Fn(&Theme) -> container::Sty
     }
 }
 
-/// Material's plain tooltip: inverse colours, small corners.
+/// Material's plain tooltip (inverse colours) or Discord's (the darkest
+/// surface with bright text).
 pub fn tooltip(colors: Colors) -> impl Fn(&Theme) -> container::Style {
-    move |_| container::Style {
-        background: Some(Background::Color(colors.text)),
-        text_color: Some(colors.rail),
-        border: Border::default().rounded(4.0),
-        ..container::Style::default()
+    move |_| {
+        let (background, text) = match colors.variant {
+            Variant::Material => (colors.text, colors.rail),
+            Variant::Discord => (colors.rail, colors.text_strong),
+        };
+        container::Style {
+            background: Some(Background::Color(background)),
+            text_color: Some(text),
+            border: Border::default().rounded(4.0),
+            shadow: iced::Shadow {
+                color: Color::from_rgba8(0, 0, 0, 0.3),
+                offset: iced::Vector::new(0.0, 2.0),
+                blur_radius: 6.0,
+            },
+            ..container::Style::default()
+        }
     }
 }
 
@@ -532,7 +744,7 @@ pub fn elevated(
 pub fn search_bar(colors: Colors) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
     move |_, _| text_input::Style {
         background: Background::Color(colors.input),
-        border: Border::default().rounded(28.0),
+        border: Border::default().rounded(corners(colors, 4.0)),
         icon: colors.text_muted,
         placeholder: colors.text_muted,
         value: colors.text,
@@ -593,15 +805,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn discord_theme_parses() {
-        assert_eq!(Tokens::parse(DISCORD_THEME).unwrap().name, "Discord Dark");
+    fn builtin_themes_match_their_layout() {
+        for variant in [Variant::Material, Variant::Discord] {
+            let tokens = Tokens::builtin(variant);
+            assert_eq!(tokens.format, FORMAT);
+            assert_eq!(tokens.layout.variant, variant);
+            assert_eq!(tokens.colors.variant, variant, "copied for style functions");
+        }
+        assert_eq!(Tokens::builtin(Variant::Discord).name, "Discord Dark");
+        assert!(
+            Tokens::builtin(Variant::Discord).metrics().drawer_item
+                < Tokens::builtin(Variant::Material).metrics().drawer_item
+        );
     }
 
     #[test]
-    fn builtin_theme_parses() {
-        let tokens = Tokens::builtin();
-        assert_eq!(tokens.format, FORMAT);
-        assert!(Tokens::parse(DEFAULT_THEME).is_ok());
+    fn themes_without_a_layout_get_material() {
+        let old: String = DISCORD_THEME.split("[layout]").next().unwrap().to_owned();
+        let tokens = Tokens::parse(&old).unwrap();
+        assert_eq!(tokens.layout.variant, Variant::Material);
     }
 
     #[test]

@@ -1,13 +1,18 @@
 # Themes
 
-Every colour and size in the GUI comes from a theme file. The built-in theme
-is Material Dark, [`crates/app/themes/material-dark.toml`](../crates/app/themes/material-dark.toml),
-which uses Material 3's baseline dark colour roles (the file names the role
-behind each token). [`discord-dark.toml`](../crates/app/themes/discord-dark.toml)
-is a second theme with Discord's colours and sizes.
+Every colour and size in the GUI comes from a theme file. Two are built in,
+and Settings, Appearance picks between them:
 
-To change it, copy one of those files to `theme.toml` in your config folder
-and edit it. The app reads it on startup (live reloading comes in 0.6.0).
+- **Material** ([`material-dark.toml`](../crates/app/themes/material-dark.toml)),
+  the default: Material 3's baseline dark colour roles (the file names the
+  role behind each token) and Material's layout.
+- **Discord** ([`discord-dark.toml`](../crates/app/themes/discord-dark.toml)):
+  Discord's colours, sizes and layout.
+
+The choice is saved as `style = "material"` or `style = "discord"` in
+`settings.toml`, next to `theme.toml`. To change a theme, copy one of those
+files to `theme.toml` in your config folder and edit it; while it exists it
+wins over the Settings choice. The app reads it on startup (live reloading comes in 0.6.0).
 
 | Platform | Path |
 |---|---|
@@ -64,3 +69,4 @@ so older theme files keep working.
 | `text.size` | Message text |
 | `text.small` | Timestamps, hints, buttons |
 | `text.header` | Channel and server titles in the top bars |
+| `layout.variant` | `"material"` or `"discord"`: where things sit and their shapes (header and row heights, the server list indicator, category headings, the message box, reactions, tooltips). Optional, defaults to `"material"` |

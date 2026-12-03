@@ -3,13 +3,17 @@
 use iced::widget::{center, container, text};
 use iced::{Element, Fill, Subscription, Task, Theme};
 
+use crate::settings::Settings;
 use crate::tasks::{self, Session};
 use crate::theme::{self, Tokens};
 use crate::{chat, login};
 
 pub struct App {
+    settings: Settings,
     tokens: Tokens,
     theme: Theme,
+    /// Problems with `theme.toml` or `settings.toml`, shown once the chat
+    /// screen is up.
     theme_warning: Option<String>,
     screen: Screen,
 }
@@ -32,11 +36,17 @@ pub enum Message {
 
 impl App {
     pub fn new() -> (Self, Task<Message>) {
-        let (tokens, theme_warning) = Tokens::load();
+        let (settings, settings_warning) = Settings::load();
+        let (tokens, theme_warning) = Tokens::load(settings.style);
+        let theme_warning = match (settings_warning, theme_warning) {
+            (Some(a), Some(b)) => Some(format!("{a} {b}")),
+            (a, b) => a.or(b),
+        };
         if let Some(warning) = &theme_warning {
             tracing::warn!("{warning}");
         }
         let app = Self {
+            settings,
             theme: tokens.iced_theme(),
             tokens,
             theme_warning,
@@ -83,6 +93,19 @@ impl App {
                 };
                 match chat.update(msg) {
                     chat::Outcome::Task(task) => task,
+                    chat::Outcome::Style(style) => {
+                        self.settings.style = style;
+                        if let Err(err) = self.settings.save() {
+                            chat.notify(format!("Couldn't save the setting: {err}"));
+                        }
+                        let (tokens, warning) = Tokens::load(style);
+                        if let Some(warning) = warning {
+                            chat.notify(warning);
+                        }
+                        self.theme = tokens.iced_theme();
+                        self.tokens = tokens;
+                        Task::none()
+                    }
                     chat::Outcome::Leave { error } => {
                         // Dropping the chat screen closes the gateway connection.
                         self.screen = Screen::Starting;
@@ -107,6 +130,7 @@ impl App {
         if let Some(warning) = self.theme_warning.take() {
             chat.notify(warning);
         }
+        chat.set_appearance(self.settings.style, custom_theme_in_use());
         self.screen = Screen::Chat(Box::new(chat));
         task
     }
@@ -132,4 +156,10 @@ impl App {
             _ => Subscription::none(),
         }
     }
+}
+
+/// Whether a `theme.toml` in the config folder decides the look instead of
+/// the style picked in Settings.
+fn custom_theme_in_use() -> bool {
+    theme::user_theme_path().is_some_and(|path| path.is_file())
 }

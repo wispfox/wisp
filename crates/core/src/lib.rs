@@ -17,6 +17,7 @@ pub mod permissions;
 mod ratelimit;
 pub mod store;
 pub mod text;
+pub mod upload;
 
 pub use auth::Token;
 pub use error::{Error, Result};

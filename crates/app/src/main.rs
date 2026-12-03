@@ -7,6 +7,7 @@ mod login;
 mod picker;
 mod rich;
 mod selectable;
+mod settings;
 mod suggest;
 mod tasks;
 mod theme;

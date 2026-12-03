@@ -1,5 +1,5 @@
-# Discord-like theme. Copy this file to your config folder as theme.toml to
-# use it instead of the built-in Material Dark (see docs/themes.md).
+# Discord-like theme, also built in (Settings, Appearance). Copy this file to
+# your config folder as theme.toml to change it; see docs/themes.md.
 name = "Discord Dark"
 format = 1
 
@@ -38,3 +38,7 @@ sidebar_width = 240.0
 size = 16.0
 small = 13.0
 header = 16.0
+
+[layout]
+# "material" or "discord": where things sit and their shapes.
+variant = "discord"
