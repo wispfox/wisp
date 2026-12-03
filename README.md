@@ -10,18 +10,23 @@ No Electron, no web view. Called Wispcord up to version 0.3.1.
 
 ## Status
 
-Version 0.3.1 has the first GUI: QR and token login, servers, channels and
+The released version is 0.3.1: QR and token login, servers, channels and
 DMs (respecting permissions), reading and sending messages with edits,
 deletions and reactions, scrolling back through history, typing indicators,
 and reconnecting by itself. The terminal client does the same in a terminal.
 
-Next up is 0.4.0: markdown, mentions, emoji, images and embeds (see
-[PLAN.md](PLAN.md)).
+0.4.0 is in progress on the `feat/rich-content` branch: markdown, images,
+embeds, emoji with a picker, mention autocomplete, file uploads, selectable
+text, and a Settings page to switch between a Discord-like and a Material
+look. What's left is listed under "Where things stand" in
+[PLAN.md](PLAN.md).
 
 ## Building
 
-You need a stable Rust toolchain ([rustup](https://rustup.rs)). No system
-libraries are required on either platform.
+You need a stable Rust toolchain, 1.88 or newer ([rustup](https://rustup.rs)).
+No system libraries are needed to build on either platform. On Linux the
+app uses the desktop portal (`xdg-desktop-portal`) for file dialogs, which
+every common desktop has; see [docs/platforms.md](docs/platforms.md).
 
 ```sh
 cargo build --release
@@ -34,8 +39,10 @@ cargo run -p wisp-app --release
 ```
 
 It uses the same saved login as the terminal client. If there's none, it shows
-a QR code to scan with the Discord mobile app, or you can paste a token. To
-change colours and sizes, see [docs/themes.md](docs/themes.md).
+a QR code to scan with the Discord mobile app, or you can paste a token. The
+gear next to your name opens Settings, where Appearance switches between the
+Discord-like and the Material look. To change colours and sizes yourself,
+see [docs/themes.md](docs/themes.md).
 
 ## Running the terminal client
 

@@ -8,6 +8,51 @@ A lightweight, non-Electron desktop client that talks to Discord's real API.
 
 ---
 
+## Where things stand (2026-12-03)
+
+**Released:** 0.3.1 (on `main`, tagged). **In progress:** 0.4.0, all of it
+on the branch `feat/rich-content`, pushed and not merged into `main` yet.
+Issues #3 to #11 are fixed there and close when it merges.
+
+On the branch so far: markdown, images, embeds, emoji (shortcodes, picker,
+`:` autocomplete), `@`/`#` mention autocomplete, file uploads, selectable
+text, keyboard navigation, a Settings page with the Discord or Material
+style, a performance pass, the captcha page (verified), and a fix for a
+Windows startup crash in AMD's OpenGL driver (#11).
+
+**Next steps, in order:**
+
+1. Custom emoji drawn as images inside message text. Message text is drawn
+   by our own widget (`crates/app/src/selectable.rs`): put an invisible
+   placeholder span where the emoji goes and draw the image over its bounds.
+   Copying gives `:name:`. Animated ones stay still for now.
+2. "Frequently used" emoji at the top of the picker and first in `:`
+   suggestions: count uses when sending, save them in `emoji_usage.toml`
+   next to `settings.toml` (capped, written at most every few seconds),
+   rank by count and recency like Discord, skip custom emoji that can't be
+   used in the current channel.
+3. Twemoji, if it's in 0.4.0 (see the open questions): ask before
+   downloading, 72 px PNGs from jdecked/twemoji, an emoji style setting
+   ("Discord (Twemoji)" or "System"), credit in the README and an About
+   section in Settings.
+4. A review of everything since the last one (uploads, settings and the
+   Discord layout, the store index, caches, and 1 to 3), fixing what it
+   finds through issues.
+5. When it's been used for a while: a PR from `feat/rich-content` into
+   `main`, then the 0.4.0 release steps from AGENTS.md.
+
+**Still to check by hand in the app** (things tests can't cover): the
+Discord style in Settings, attaching files (including one over the size
+limit) and dropping files on the window, Ctrl+C on selected text, typing
+with nothing focused, and the arrow keys in the `:`/`@`/`#` suggestions.
+
+**Setting up another machine:** clone, `git switch feat/rich-content`, then
+see the README for building. The login is in the OS keyring, so log in
+again with the QR code on each machine; settings and themes live in the
+config folder (see docs/themes.md) and aren't synced.
+
+---
+
 ## Goals
 
 - A native desktop app with low memory use and fast startup
@@ -100,11 +145,15 @@ per OS selected via `#[cfg(target_os = ...)]`. Everything else is shared.
 - **Discord-like layout:** server rail (round icons, pill indicator) | channel
   sidebar with categories + user panel at the bottom | message pane with
   grouped messages (avatar + name on first message of a group) | member list.
-- **Colors:** dark theme modelled on Discord's palette (dark greys, blurple
-  accent), defined as theme tokens, never hard-coded.
-- **Font:** Discord's own font (gg sans) is proprietary, so don't bundle it.
-  Ship a close open font (e.g. Noto Sans or Inter). Themes can point to a
-  locally installed font.
+- **Two styles, picked in Settings, Appearance:** "Material" (Material Design
+  3, the default) and "Discord" (as close to Discord's client as we get).
+  Each is a built-in theme whose `layout.variant` also switches sizes and
+  shapes (see docs/themes.md). A user `theme.toml` overrides both.
+- **Colors:** defined as theme tokens, never hard-coded.
+- **Font:** Discord's own font (gg sans) is proprietary, so it isn't
+  bundled. Roboto (OFL) is bundled and used everywhere. Themes may point to
+  a locally installed font later.
+- **Icons:** Material Symbols (Rounded, outlined, Apache 2.0), bundled.
 - **No Discord logos/branding assets** bundled; user avatars, server icons and
   emoji come from Discord's CDN at runtime like any client.
 
@@ -189,6 +238,9 @@ return to the login screen.
 | DAVE E2EE (later) | Rust implementation (look for one, e.g. `davey`) vs FFI to Discord's `libdave` (C++) | Use a Rust crate if one is mature, else FFI |
 | Video codec (later) | `openh264`, hardware encode via Media Foundation / ffmpeg | `openh264` first, hardware encode for screen share |
 | Screen capture (later) | Windows Graphics Capture (`windows-capture`); Linux: xdg-desktop-portal + PipeWire (`ashpd` + `pipewire` crates) | As listed |
+| File dialogs | `rfd`, native dialogs vs GTK | **Decided: `rfd` 0.15** through the XDG portal on Linux (no GTK). 0.15 because later versions need Rust 1.92 |
+| Settings storage | TOML next to `theme.toml` | **Decided:** `settings.toml` in the config folder |
+| Graphics backends | wgpu: all backends vs a subset | **Decided:** Vulkan + DX12 on Windows (OpenGL crashed in AMD's driver on a hybrid laptop, #11); iced's default on Linux |
 
 ---
 
@@ -228,9 +280,12 @@ return to the login screen.
 ### 0.4.0: Rich content
 - [x] Discord markdown (bold, code blocks, spoilers, quotes)
 - [x] Mentions (users, roles, channels), rendered and autocompleted. People are limited to those seen so far until the member list lands in 0.5.0
-- [ ] Custom + unicode emoji
-- [ ] Emoji picker (search, recent, server emoji), and `:` autocomplete in the message box
+- [ ] Custom + unicode emoji. Done: shortcodes, server emoji with Discord's usage rules, big emoji-only messages, emoji images in reactions. Left: custom emoji drawn as images inside message text (they still show as `:name:`)
+- [ ] Emoji picker (search, recent, server emoji), and `:` autocomplete in the message box. Done: the picker (all categories in one list, search, server emoji, arrow keys) and `:` autocomplete with Tab. Left: "Frequently used" emoji
 - [ ] Twemoji (Discord's emoji look, CC-BY 4.0, from jdecked/twemoji) bundled for big emoji, reactions and the picker; credit it in the README and an About screen. Inside text needs a colour font (Mozilla's Twemoji COLR), only if iced's text engine picks it up reliably
+- [x] Selectable message text (drag, double/triple click, Ctrl+C) with our own text widget
+- [x] Keyboard: the message box stays focused in channels, Tab/arrows in suggestions, arrows in the picker
+- [x] Code review of everything since 0.3.1 (issues #5 to #10, fixed)
 - [x] Image attachments + async image loading/cache
 - [x] Embeds (link previews and bot embeds)
 - [x] Upload files: the attach button, drag and drop, previews, Nitro size limits
@@ -294,7 +349,8 @@ client's traffic and existing projects.
 - What is "yapfast"? (couldn't find it; get a link/screenshot to use as a style reference)
 - How closely to mimic the official client's identify properties and headers
 - Why does pasting a token force a global logout? Does a QR-issued token avoid it?
-- Answered: the remote-auth ticket exchange does ask for a captcha after several logins in a row (see docs/protocol-notes.md). Showing it is planned for 0.5.0.
+- Answered: the remote-auth ticket exchange does ask for a captcha after several logins in a row, and our local captcha page works with it (verified 2026-12-03, see docs/protocol-notes.md).
+- Twemoji: in 0.4.0 or later? Compiled into the binary (simplest, several MB bigger) or shipped next to it (smaller exe, better for packaging)?
 - Does the official client expand `:shortcodes:` in the middle of a word (`x:x:y`)? We do; see docs/protocol-notes.md
 - Should images be refused above a pixel limit before decoding? Only matters if Discord's proxy ever returns an unresized huge image
 - How much of the undocumented user-only API we actually need for MVP
